@@ -26,7 +26,7 @@ var options = new StreamClient.PostsOptions
     TweetFields = new List<string> { "created_at", "author_id", "public_metrics" },
 };
 
-await using var stream = await client.Stream.PostsStream(options, cts.Token);
+await using var stream = client.Stream.PostsStream(options);
 int received = 0;
 await foreach (var item in stream.WithCancellation(cts.Token))
 {
@@ -35,6 +35,31 @@ await foreach (var item in stream.WithCancellation(cts.Token))
     {
         break;
     }
+}
+```
+
+## Keep-alive and idle timeout
+
+The X API sends a blank-line heartbeat about every 20 seconds. Set `IdleTimeout` (e.g., `TimeSpan.FromSeconds(60)`) and `ReconnectOnClose = true` on `StreamOptions` to recover silently stalled or closed connections, and `OnKeepAlive` to observe heartbeats:
+
+```csharp
+using Xdk.Streaming;
+
+var options = new StreamClient.PostsOptions
+{
+    StreamOptions = new StreamOptions
+    {
+        MaxRetries = -1,
+        ReconnectOnClose = true,
+        IdleTimeout = TimeSpan.FromSeconds(60),
+        OnKeepAlive = () => Console.WriteLine("heartbeat"),
+    },
+};
+
+await using var stream = client.Stream.PostsStream(options);
+await foreach (var item in stream.WithCancellation(cts.Token))
+{
+    Console.WriteLine(item.Data);
 }
 ```
 
