@@ -23,6 +23,9 @@ App walkthrough: [Getting Started](/xchat/getting-started). Sample bots: [chat-x
     ```bash
     npm install @xdevplatform/chat-xdk
     npm install juicebox-sdk   # optional peer dependency; required for setup()/unlock() secure key backup
+
+    # Node.js servers that persist exported key blobs (importKeys / exportKeys):
+    # npm install @xdevplatform/chat-xdk-server   # never bundle into a browser app
     ```
 
     The compiled WASM engine ships inside the package; there is no build step. Requires Node.js 18+.
@@ -355,6 +358,10 @@ The secure key backup config accepts three shapes: the X API `juicebox_config` o
 
 Optional: signature verification is **on by default** (`reject_unverified = true`); call `set_reject_unverified(false)` to disable it (not recommended); `update_config` if backup realm config changes; `is_unlocked` / `has_identity_key` for UI state. Full field lists live in the [chat-xdk repo](https://github.com/xdevplatform/chat-xdk) stubs.
 
+<Note>
+**Outbound feature-switch check:** Python, JS, Go, .NET, and JVM bindings make an anonymous `GET https://api.x.com/2/chat/features` request to select the current v1 message and media encryption format. Allowlist this URL in firewalled environments — if blocked, the SDK silently falls back to v0.
+</Note>
+
 ---
 
 ## Conversation keys
@@ -556,7 +563,9 @@ Verification is mandatory by default: omitting signing keys never skips it. With
 
 ## Encrypt and send helpers
 
-**`encrypt_message(conversation_id, text)`** builds the signed ciphertext for a text message; optional `entities`, `attachments` (via `media_hash_key`), `should_notify`, and `ttl_msec`. The sender identity resolves from the session (`set_identity`) and the conversation key from the opt-in key cache (`set_cache_keys`), or pass `sender_id` / `signing_key_version` and `conversation_key` + `conversation_key_version` explicitly. The SDK generates the **`message_id`** (a UUID embedded in the signed event) and returns it on the payload. Never mint your own; reuse the same payload on retries so an id is never minted twice. Map the payload into the send-message body: `message_id` → **`message_id`**, `encrypted_content` → **`encoded_message_create_event`**, `encoded_event_signature` → **`encoded_message_event_signature`**.
+**`encrypt_message(conversation_id, text)`** builds the signed ciphertext for a text message; optional `entities`, `attachments` (via `media_hash_key`), `quick_reply`, `should_notify`, and `ttl_msec`. Encrypted message payloads are capped at **20 KB** (~11,000 UTF-8 plaintext bytes). The sender identity resolves from the session (`set_identity`) and the conversation key from the opt-in key cache (`set_cache_keys`), or pass `sender_id` / `signing_key_version` and `conversation_key` + `conversation_key_version` explicitly. The SDK generates the **`message_id`** (a UUID embedded in the signed event) and returns it on the payload. Never mint your own; reuse the same payload on retries so an id is never minted twice. Map the payload into the send-message body: `message_id` → **`message_id`**, `encrypted_content` → **`encoded_message_create_event`**, `encoded_event_signature` → **`encoded_message_event_signature`**.
+
+**Quick replies and clickable URLs.** Pass `quick_reply` on `encrypt_message` or `encrypt_reply` (supported across all bindings since v0.5.1) with either a `request` (`options: { id, options: [{ id, label, metadata, description }] }`) to present selectable choices, or a `response` (`options: { request_id, metadata, selected_option_id }`) when answering one; user selections arrive in decrypted `content.quick_reply` (`quickReply` in JS). The SDK does **not** auto-extract URLs or mentions from `text`: to make links clickable in X Chat clients, pass explicit `entities` (`"url"`, `"mention"`, etc.) with **UTF-8 byte offsets** (`start` inclusive, `end` exclusive — `EntityDescriptor` in Rust/.NET/JVM, `[start, end, type]` tuples in Python/JS/Go).
 
 **Replies are event-based.** `encrypt_reply(conversation_id, text, reply_to_event)` takes the base64 raw event being replied to. The SDK derives the quoted preview (sequence id, sender, text, entities, attachments) from it and embeds the signed original in the outgoing message so recipients can validate the quote. Pass `reply_to_ckces` (the raw key-change events) when the original was encrypted under an older key version than the reply. When the original was **edited**, pass the raw edit event as `reply_to_edit_event`: the preview then quotes what the message says now (its text and entities come from the edit), and the edit travels alongside the original for the receiver to check. The explicit `reply_to_*` fields remain as overrides for callers that no longer hold the raw event.
 
@@ -573,7 +582,7 @@ The conversation id passed to `encrypt_message` / `encrypt_reply` can be any for
     ```python
     payload = chat.encrypt_message(
         conversation_id, "Hello",
-        # Optional keyword args: entities, attachments, should_notify, ttl_msec
+        # Optional keyword args: entities, attachments, quick_reply, should_notify, ttl_msec
     )
     body = {
         "message_id": payload.message_id,
@@ -599,7 +608,7 @@ The conversation id passed to `encrypt_message` / `encrypt_reply` can be any for
     const payload = chat.encryptMessage({
       conversationId,
       text: 'Hello',
-      // Optional: entities, attachments, shouldNotify, ttlMsec
+      // Optional: entities, attachments, quickReply, shouldNotify, ttlMsec
     });
     const body = {
       message_id: payload.messageId,
@@ -727,7 +736,7 @@ The conversation id passed to `encrypt_message` / `encrypt_reply` can be any for
 
 ## Media streams
 
-Encrypt file bytes with the **same** conversation key used for text, upload via Chat media APIs, and attach **`media_hash_key`** on `encrypt_message`. This is not the Posts media model (`expansions=attachments.media_keys`). Full upload/download flow: [Media](/xchat/media).
+For message attachments in the current (v1) format, initialize the upload first (`total_bytes = encrypted_file_size(len(plaintext))`), build the encrypted message with the returned **`media_hash_key`**, then encrypt the file with **`encrypt_file`** / **`file_encryptor`** (passing `payload.event_b64` and `media_hash_key`) and decrypt downloads with **`decrypt_file`** / **`file_decryptor`**. `encrypt_stream` / `decrypt_stream` (and `encrypt_file_with_key` / `decrypt_file_with_key`) encrypt directly under a raw 32-byte key for standalone files (such as group avatars) or v0 messages. This is not the Posts media model (`expansions=attachments.media_keys`). Full upload/download flow: [Media](/xchat/media).
 
 <Tabs>
   <Tab title="Python">
