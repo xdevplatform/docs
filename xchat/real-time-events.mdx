@@ -200,7 +200,14 @@ JavaScript uses camelCase event types (`message`); other bindings use `"Message"
 
 To keep the key maps in your own hands instead, `extract_conversation_keys` decrypts the keys from `conversation_key_change_event` and `decrypt_event` accepts them (and the sender's signing keys) as explicit arguments; an explicit non-empty argument always wins over the stores.
 
-History: [`GET /2/chat/conversations/{id}/events`](/x-api/chat/get-chat-conversation-events) + **`decrypt_events`**; see [Getting Started](/xchat/getting-started#6-receive-and-decrypt).
+### History and reconciliation (avoid polling storms)
+
+Unlike legacy `GET /2/dm_events`, X Chat has **no account-wide event feed or cursor**. Do **not** loop over every conversation in your inbox polling `GET /2/chat/conversations/{id}/events` on a timer — high-frequency polling quickly exhausts per-user event rate limits (`429`).
+
+Instead, use **XAA (`chat.received` / `chat.sent`)** as your primary real-time path, and reconcile gaps with a two-step check:
+
+1. Call [`GET /2/chat/conversations`](/x-api/chat/get-chat-conversations) with **`start_time=<last_sync_rfc3339>`** (and **omit `end_time`**, which would exclude conversations that received newer messages). Results return newest-first and `meta.has_more` turns `false` once paging passes `start_time`.
+2. Call [`GET /2/chat/conversations/{id}/events`](/x-api/chat/get-chat-conversation-events) + **`decrypt_events`** **only for the conversations returned** in step 1. See [Getting Started](/xchat/getting-started#6-receive-and-decrypt).
 
 ---
 

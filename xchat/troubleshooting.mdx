@@ -62,6 +62,18 @@ For webhooks, OAuth, HTTP status codes, and rate limits, use the general [X API]
   </Tab>
 </Tabs>
 
+### Unlock fails with `RateLimitExceeded`
+
+Secure key backup (`unlock`, `setup`, `change_pin`, `delete`) sends multiple recovery requests directly to the backup realms from your caller's egress IP. Those realms enforce an **IP-based rate limit** at the edge (around 30 `unlock()` calls per minute per egress IP) that is independent of `api.x.com` rate limits — X API rate-limit elevations do not raise it.
+
+- **Never call `unlock(passcode)` per message or per request** from server infrastructure or shared NAT IPs.
+- **Unlock once and reuse the `Chat` instance in memory** for the lifetime of the worker/session, or (on native bindings: Python, Go, Rust, C#, Java) unlock once, store the `export_keys()` blob in a secret manager or HSM, and load it with `import_keys()` on startup.
+
+### Key registration fails or breaks the official X app
+
+- **Never run first-time key registration (`generate_keypairs` + `POST /2/users/{id}/public_keys`) on an account that already uses X Chat in the official X app.** Registering a new server keypair replaces the account's cryptographic identity and breaks X Chat on the official X app. Load the account's existing keys via `unlock` or `import_keys` instead.
+- Public-key registration is also rate-limited to **1 registration per hour per account** in the backend (and 5 per 24 hours at the API gateway).
+
 ### Encrypt or decrypt fails because keys or identity are not set
 
 Load private keys first, then set the **session identity**: your user id plus the `public_key_version` from your record on X. The `encrypt_*` and `prepare_*` methods sign with it; calling them with no session identity (and no explicit per-call override) is an error.
@@ -263,7 +275,18 @@ These mistakes are specific to X Chat encryption (not general HTTP errors):
 
 ### API returns 400 for a state-changing call
 
-Every state-changing chat call (adding or rotating conversation keys, creating a group, adding members) requires **`action_signatures`** in the request body, validated at the API boundary. A missing or malformed entry (each needs `message_id`, `encoded_message_event_detail`, and a `message_event_signature` with `signature`, `public_key_version`, and `signature_version`) returns an HTTP 400 problem-details response immediately. Use the SDK prepare methods (`prepare_conversation_key_change`, `prepare_group_create`, `prepare_group_members_change`) and send **all** returned signatures; group create and member adds return two.
+Every state-changing chat call (adding or rotating conversation keys, creating a group, adding members) should include **`action_signatures`** in the request body. A malformed entry (each needs `message_id`, `encoded_message_event_detail`, and a `message_event_signature` with `signature`, `public_key_version`, and `signature_version`) returns an HTTP 400 problem-details response immediately. Use the SDK prepare methods (`prepare_conversation_key_change`, `prepare_group_create`, `prepare_group_members_change`) and send **all** returned signatures; group create and member adds return two.
+
+### Common X Chat API error responses
+
+| HTTP / Error | Cause | Fix |
+|:-------------|:------|:----|
+| `400` `INVALID_IDENTITY_KEY_PAIR` (`POST /2/chat/conversations/{id}/keys`) | One or more participant keys used an outdated `public_key_version`. | Re-fetch `GET /2/users/{id}/public_keys` (or `GET /2/users/public_keys`), rebuild with `prepare_conversation_key_change`, and retry once. Do not cache public key versions indefinitely. |
+| `403` `UNAUTHORIZED_REQUESTING_USER` (`POST /2/chat/conversations/{id}/keys`) or `403` `recipient-not-messageable` (`POST /2/chat/conversations/{id}/messages`) | Permanent refusal: the recipient has not set up X Chat keys, does not follow you / has not accepted a message request, or their settings block DMs. | Check `GET /2/users/{id}/public_keys` before initializing keys and treat `403` as permanent — do not retry in a loop. |
+| `400` `xchat-setup-required` / `recipient-xchat-setup-required` | The sender or recipient has not registered X Chat public keys yet. | Ensure the sending account completed key setup, and verify recipients have public keys before sending. |
+| `400` `ContentsTooLarge` / validation error on send | Encrypted message payloads are capped at **20 KB** (~11,000 UTF-8 plaintext bytes). | Truncate or split long messages before calling `encrypt_message`. |
+| `404` on `GET /2/chat/media/{id}/{media_hash_key}` | The attachment was deleted, expired, or the `media_hash_key` is invalid (for example, a legacy DM media ID rather than an encrypted X Chat `media_hash_key`). | Treat `404` as permanent — do not re-queue. |
+| `429` on `GET /2/chat/conversations/{id}/events` | Polling every conversation on a fixed loop instead of reading only changed conversations. | Use [Real-time events](/xchat/real-time-events) (`chat.received` / `chat.sent`) for live delivery, and use `GET /2/chat/conversations?start_time=` to reconcile only conversations with new messages. |
 
 ---
 
