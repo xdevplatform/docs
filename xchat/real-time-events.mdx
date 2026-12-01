@@ -21,15 +21,20 @@ Private X Chat event types need authorization for the user you monitor. Encrypte
 
 | Event | When |
 |:------|:-----|
-| `chat.received` | Subscribed user receives an encrypted DM |
-| `chat.sent` | Subscribed user sends an encrypted DM |
-| `chat.conversation_join` | Subscribed user joins a group (when offered) |
+| `chat.received` | Subscribed user receives an encrypted message |
+| `chat.sent` | Subscribed user sends an encrypted message |
+| `chat.conversation.join` | Subscribed user is added to a group (`chat.conversation_join` is a deprecated alias) |
+| `chat.conversation.member_added` / `member_removed` | Group membership changes |
+| `chat.conversation.admin_added` / `admin_removed` | Group admin changes |
+| `chat.update.group_name` / `chat.update.restrictions` | Group settings change |
+
+Typing indicators and read receipts no longer arrive as separate webhook types — they are delivered as encrypted events inside the conversation (decrypted event types `Typing`, `ReadReceipt`, `MarkedUnread`). Subscribe to **`chat.conversation.join`** for bots so they learn when added to a group and receive the group conversation key.
 
 ---
 
 ## 1. Choose delivery
 
-**Activity stream (often simplest for bots):** `GET /2/activity/stream` with an app Bearer token (optional `backfill_minutes`, `start_time`, `end_time` per OpenAPI). Filter client-side for `chat.received` / `chat.sent`.
+**Activity stream (often simplest for bots):** `GET /2/activity/stream` with an app Bearer token (optional `backfill_minutes`, `start_time`, `end_time` per OpenAPI). **Every open stream connection for an app receives every event**, so run one consumer per app and fan out internally. Filter client-side for `chat.received` / `chat.sent` / `chat.conversation.join`.
 
 **Activity subscriptions:** manage durable subscriptions with:
 
@@ -38,9 +43,9 @@ Private X Chat event types need authorization for the user you monitor. Encrypte
 - `PUT /2/activity/subscriptions/{subscription_id}`: update
 - `DELETE /2/activity/subscriptions/{subscription_id}` or `DELETE /2/activity/subscriptions?ids=`: delete
 
-Request bodies and required scopes are defined in the OpenAPI operation for each route. Creating an X Activity API (XAA) subscription requires **user-context authorization** (OAuth 2.0 user context with the relevant scopes, such as `dm.read` for chat events) for the user whose activity you monitor.
+Request bodies and required scopes are defined in the OpenAPI operation for each route. Creating an X Activity API (XAA) subscription requires **user-context authorization** (OAuth 2.0 user context with `dm.read` for chat events) for the user whose activity you monitor.
 
-**Webhooks:** if you terminate events on your HTTPS endpoint, register a webhook with `POST /2/webhooks`, pass CRC challenges, then create your activity subscriptions with `POST /2/activity/subscriptions`, referencing your `webhook_id` (see Webhooks and Activity operations in OpenAPI). Python/TypeScript XDK may expose helpers for webhooks and activity when your SDK version includes them.
+**Webhooks:** if you terminate events on your HTTPS endpoint, register a webhook with `POST /2/webhooks`, pass CRC challenges, then create your activity subscriptions with `POST /2/activity/subscriptions`, referencing your `webhook_id` (see Webhooks and Activity operations in OpenAPI). Use `POST /2/webhooks/replay` to replay missed webhook deliveries. Note that `payload.conversation_id` arrives in canonical colon form (`min:max` for 1:1s) — replace `:` with `-` before placing it in URL paths.
 
 <Tabs>
   <Tab title="Python">

@@ -84,6 +84,31 @@ Client apps should prefer **secure key backup**. Servers and bots often use an e
 - **Do not** store raw `export_keys` output in `localStorage` or unencrypted IndexedDB for production UI apps.
 - **Do not** register a fresh server keypair (`POST /2/users/{id}/public_keys`) for an account that already uses X Chat on the official X app — it replaces the account's identity and breaks X Chat on the official app.
 - **Do not** call `unlock(passcode)` per message or per request from server infrastructure. Backup realms enforce an IP-based rate limit (~30 `unlock()` calls per minute per egress IP) that is separate from `api.x.com` limits. Unlock once and reuse the `Chat` instance in memory, or persist `export_keys()` in a secret manager/HSM and load with `import_keys()` on native bindings.
+- **Do not** auto-retry a failed `unlock(passcode)` call. Secure key backup enforces a small, hardware-enforced, **non-renewable** wrong-PIN budget (`juicebox_config.max_guess_count`). Exhausting it deletes the key share and makes older encrypted messages unreadable. Fail closed after one wrong PIN and prompt the account owner.
+
+<Warning>
+**No forward secrecy:** Conversation keys are wrapped to long-lived P-256 identity keys. If an account's identity private key is compromised, the holder can decrypt **past and future** conversation keys wrapped to that identity (rotating a conversation key protects only future messages). Disclose this to customers and treat leaked key material as a historical exposure.
+</Warning>
+
+---
+
+## B2B / multi-tenant key custody
+
+Do **not** collect encryption PINs or private keys from consumer end users. For **business-to-business platforms** (customer care, social media management, archiving, automation) that must operate messaging on behalf of business accounts also used in the official X app, server-side key custody is supported **only with explicit X partner approval** (contact your X account representative) and all of the following:
+
+- **Business customers only:** Customers are businesses/organizations, not consumers; keys are used strictly for that business's own X Chat identity and conversations.
+- **Knowing consent & disclosure:** The business knowingly provides key material (one-time PIN unlock to export the key blob, then immediately discard the PIN) and is explicitly told that encryption keys are separate from OAuth — revoking OAuth does **not** revoke previously shared keys.
+- **Contract / DPA coverage:** Covers key custody, KMS/HSM encryption at rest, least-privilege access, audited reads, breach notification, and deletion/return on termination.
+- **One secret per tenant:** Store one key blob per account (`user_id` + `public_key_version`) in a managed KMS/HSM/Secrets Manager with isolated decrypt workers; never pool tenant keys or store the PIN.
+
+### Key lifecycle events to handle
+
+| Event | What happens | Required action |
+|:------|:-------------|:----------------|
+| **Owner changes their PIN** | Exported `export_keys()` blob keeps working (it does not depend on the PIN) | No action needed |
+| **Owner runs Reset Chat** | A new `public_key_version` is minted; the old blob no longer matches | Detect `public_key_version` mismatch, mark the tenant as needing re-onboarding, stop sending, and request a fresh one-time unlock + export |
+| **Owner resets a forgotten PIN or exhausts guess limit** | Messages encrypted under the previous keys become unreadable | Never auto-retry PINs; route to re-onboarding |
+| **Customer revokes OAuth or offboards** | API tokens stop working, but previously exported keys remain cryptographically valid | Delete all copies/backups of the key blob and instruct the business to revoke app access **and run Reset Chat** in the X app |
 
 ---
 

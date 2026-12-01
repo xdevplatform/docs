@@ -23,6 +23,9 @@ App walkthrough: [Getting Started](/xchat/getting-started). Sample bots: [chat-x
     ```bash
     npm install @xdevplatform/chat-xdk
     npm install juicebox-sdk   # optional peer dependency; required for setup()/unlock() secure key backup
+
+    # Node.js servers that persist exported key blobs (importKeys / exportKeys):
+    # npm install @xdevplatform/chat-xdk-server   # never bundle into a browser app
     ```
 
     The compiled WASM engine ships inside the package; there is no build step. Requires Node.js 18+.
@@ -354,6 +357,10 @@ The SDK also needs the version the X API reports for your registered public key,
 The secure key backup config accepts three shapes: the X API `juicebox_config` object (recommended; passed verbatim), a full `sdk_config` wrapper, or a bare `token_map`.
 
 Optional: signature verification is **on by default** (`reject_unverified = true`); call `set_reject_unverified(false)` to disable it (not recommended); `update_config` if backup realm config changes; `is_unlocked` / `has_identity_key` for UI state. Full field lists live in the [chat-xdk repo](https://github.com/xdevplatform/chat-xdk) stubs.
+
+<Note>
+**Outbound feature-switch check:** Python, JS, Go, .NET, and JVM bindings make an anonymous `GET https://api.x.com/2/chat/features` request to select the current v1 message and media encryption format. Allowlist this URL in firewalled environments — if blocked, the SDK silently falls back to v0.
+</Note>
 
 ---
 
@@ -729,7 +736,7 @@ The conversation id passed to `encrypt_message` / `encrypt_reply` can be any for
 
 ## Media streams
 
-Encrypt file bytes with the **same** conversation key used for text, upload via Chat media APIs, and attach **`media_hash_key`** on `encrypt_message`. This is not the Posts media model (`expansions=attachments.media_keys`). Full upload/download flow: [Media](/xchat/media).
+For message attachments in the current (v1) format, initialize the upload first (`total_bytes = encrypted_file_size(len(plaintext))`), build the encrypted message with the returned **`media_hash_key`**, then encrypt the file with **`encrypt_file`** / **`file_encryptor`** (passing `payload.event_b64` and `media_hash_key`) and decrypt downloads with **`decrypt_file`** / **`file_decryptor`**. `encrypt_stream` / `decrypt_stream` (and `encrypt_file_with_key` / `decrypt_file_with_key`) encrypt directly under a raw 32-byte key for standalone files (such as group avatars) or v0 messages. This is not the Posts media model (`expansions=attachments.media_keys`). Full upload/download flow: [Media](/xchat/media).
 
 <Tabs>
   <Tab title="Python">

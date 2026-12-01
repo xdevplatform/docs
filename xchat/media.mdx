@@ -5,21 +5,38 @@ description: "Share images and file attachments in your encrypted chats: encrypt
 keywords: ["X Chat media", "encrypted images", "file attachments", "encrypt_stream", "media upload", "media download"]
 ---
 
-Images and other files use the **same conversation key** as text. Encrypt bytes with the Chat XDK (`encrypt_stream` / `decrypt_stream`), upload via the **`/2/chat/media/upload`** routes (sidebar **API reference → Media**), then attach **`media_hash_key`** on `encrypt_message`.
+Images and other files are encrypted client-side with the Chat XDK (`encrypt_file` / `decrypt_file`), uploaded via the **`/2/chat/media/upload`** routes (sidebar **API reference → Media**), and referenced by **`media_hash_key`** inside `encrypt_message`.
 
-Include **`media.write`** with your DM scopes when uploading. Use hyphenated conversation ids in paths (`:` → `-`). Prefer MIME/dimensions from **decrypted** bytes.
+<Warning>
+**`media.write` is required for both uploads and downloads.** All four `/2/chat/media/*` routes — including `GET /2/chat/media/{conversation_id}/{media_hash_key}` — require the `media.write` OAuth 2.0 scope, not `dm.read`.
+</Warning>
+
+Use hyphenated conversation IDs in URL paths (`:` → `-`) and canonical colon IDs (`min:max` or `g…`) in upload JSON bodies. Prefer MIME and dimensions from **decrypted** bytes. Maximum encrypted file size is **100 MB**.
 
 This path is **not** the Posts media model (`expansions=attachments.media_keys`, `media.fields=variants`, etc.). Those parameters apply to **Posts**; encrypted X Chat blobs are addressed by **`media_hash_key`** and X Chat media download.
 
+### Exact upload order (v1 format)
+
+In the current (v1) encrypted message format, each attachment's encryption key is derived from the message itself, so **build the message before encrypting the file** and start a fresh upload per attachment per message (never reuse a `media_hash_key` across two messages):
+
+1. **Initialize upload:** `POST /2/chat/media/upload/initialize` with `conversation_id` and `total_bytes = encrypted_file_size(len(plaintext))` → returns **`session_id`** and **`media_hash_key`**.
+2. **Build the message:** Call `encrypt_message` (or `encrypt_reply`) referencing `media_hash_key` in `attachments` → returns `payload` (including `event_b64` and `message_id`).
+3. **Encrypt and upload the file:** Encrypt the file with **`encrypt_file`** (or incremental **`file_encryptor`**) passing `payload.event_b64` and `media_hash_key`. Upload chunks via `POST /2/chat/media/upload/{session_id}/append` (`segment_index` **0–999**, e.g. 3 MiB chunks), then `POST /2/chat/media/upload/{session_id}/finalize` (`num_parts` as a **numeric string**).
+4. **Send the message:** `POST /2/chat/conversations/{id}/messages` with `payload`.
+
 ```mermaid
 flowchart LR
-    A[Plain bytes] --> B[encrypt_stream]
-    B --> C[Upload 3 steps]
-    C --> D[media_hash_key]
-    D --> E[encrypt_message + send]
-    F[GET media] --> G[decrypt_stream]
+    A[POST initialize] --> B[session_id + media_hash_key]
+    B --> C[encrypt_message -> event_b64]
+    C --> D[encrypt_file + append/finalize]
+    D --> E[POST messages]
+    F[GET media] --> G[decrypt_file]
     G --> H[Plain bytes]
 ```
+
+<Note>
+**Legacy v0 / standalone files:** `encrypt_stream` / `decrypt_stream` (and `encrypt_file_with_key` / `decrypt_file_with_key`) encrypt directly under a raw 32-byte key rather than deriving a per-message file key (used for group avatars and v0 messages). For message attachments, use **`encrypt_file`** and **`decrypt_file`**, which handle both v0 and v1 messages seamlessly.
+</Note>
 
 ---
 
@@ -116,7 +133,9 @@ flowchart LR
 | Append | `POST` | `/2/chat/media/upload/{id}/append` |
 | Finalize | `POST` | `/2/chat/media/upload/{id}/finalize` |
 
-Use the request bodies on the OpenAPI pages under **API reference → Media**. Prefer **encrypted** blob size where size is required. Finalize yields **`media_hash_key`** for attachments and download. Retry transient `5xx` with backoff. Python/TypeScript may use the XDK when media helpers exist; otherwise POST with a Bearer token in any language.
+Use the request bodies on the OpenAPI pages under **API reference → Media**. Pass **`total_bytes = encrypted_file_size(len(plaintext))`** to `initialize`, which returns `session_id` and **`media_hash_key`**. Build your encrypted message with that `media_hash_key` first, then encrypt the file via `encrypt_file` / `file_encryptor`, upload chunks with `append` (`segment_index` **0–999**), call `finalize` (`num_parts` as a **numeric string**), and finally POST the message. Retry transient `5xx` with backoff.
+
+On download (`GET /2/chat/media/{conversation_id}/{media_hash_key}`), use **`decrypt_file`** (passing the message's `event_b64`, `media_hash_key`, and your conversation keys) so both v0 and v1 encrypted attachments decrypt automatically, and cache downloaded media since downloads are rate-limited per account.
 
 ---
 

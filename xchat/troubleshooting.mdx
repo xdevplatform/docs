@@ -16,7 +16,7 @@ For webhooks, OAuth, HTTP status codes, and rate limits, use the general [X API]
 ### Unlock fails (invalid passcode)
 
 - Confirm the passcode matches the one used with `setup`
-- Wait between attempts; realms rate-limit wrong guesses and can lock recovery after too many failures
+- **Never auto-retry a failed `unlock()` call.** Secure key backup enforces a small, hardware-enforced, **non-renewable** wrong-guess budget (`juicebox_config.max_guess_count`). Exhausting it locks recovery and forces a reset, making messages encrypted under the previous keys unreadable. Fail closed after one wrong PIN and prompt the account owner.
 
 <Tabs>
   <Tab title="Python">
@@ -287,6 +287,22 @@ Every state-changing chat call (adding or rotating conversation keys, creating a
 | `400` `ContentsTooLarge` / validation error on send | Encrypted message payloads are capped at **20 KB** (~11,000 UTF-8 plaintext bytes). | Truncate or split long messages before calling `encrypt_message`. |
 | `404` on `GET /2/chat/media/{id}/{media_hash_key}` | The attachment was deleted, expired, or the `media_hash_key` is invalid (for example, a legacy DM media ID rather than an encrypted X Chat `media_hash_key`). | Treat `404` as permanent — do not re-queue. |
 | `429` on `GET /2/chat/conversations/{id}/events` | Polling every conversation on a fixed loop instead of reading only changed conversations. | Use [Real-time events](/xchat/real-time-events) (`chat.received` / `chat.sent`) for live delivery, and use `GET /2/chat/conversations?start_time=` to reconcile only conversations with new messages. |
+
+### Enterprise legacy-DM allowlist cutover gotcha
+
+If your app is on X's **enterprise legacy-DM allowlist** and still holds a live DM-scoped token (`dm.read` / `dm.write`, OAuth 1.0a or 2.0) for an account:
+
+- New 1:1 conversations for that account stay **unencrypted**.
+- `POST /2/chat/conversations/{id}/keys` can fail with a **misleading `403`** (*"This user can't receive encrypted chats from you yet: they need to follow you, and both accounts need X Chat keys"*), even when the follow relationship is not the issue.
+
+Do **not** loop on this `403` and do **not** re-register keys. Finish migrating to the X Chat API, then ask your X account representative to remove your app from the enterprise legacy-DM allowlist.
+
+### Endpoint and spec caveats
+
+- **`POST /2/chat/conversations/{id}/read` ignores unsupported body fields** (such as `seen_until_sequence_id`). Send an empty body to mark read up to the newest event, or pass `action_signatures` from `prepare_mark_conversation_read` to target a specific event.
+- **Message requests:** `GET /2/chat/message_requests/{id}` marks messages delivered (like opening the request in the X app), and **replying does not accept** the request — call `POST /2/chat/message_requests/{id}/accept`. `GET /2/chat/message_requests` is fixed at 75 requests / 15 minutes.
+- **Pagination defaults & timeouts:** `GET /2/chat/conversations/{id}/events` defaults to `max_results=10` (up to 100). On `GET /2/chat/conversations`, use `max_results` of 25–100 (large pages can return `503`), keep filters identical when passing `pagination_token` (changing filters returns `400`), and keep paging while `has_more` is `true` even if a page is short or empty.
+- **OpenAPI response type on `POST /2/chat/conversations/{id}/members`:** The generated OpenAPI spec types the response as a Post, while the live response returns `{"data":{"current_member_ids":[...],"conversation_key_change_sequence_id":"..."}}`. Hand-parse this response when using spec-generated clients.
 
 ---
 
