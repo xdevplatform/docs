@@ -64,7 +64,7 @@ An earlier version of this guide used Google Jigsaw's Perspective API for toxici
       -d '{"url": "https://yourdomain.com/webhook"}'
     ```
 
-    X immediately sends a Challenge-Response Check (CRC) to the URL and repeats it hourly. Your endpoint must answer the CRC and should verify the `X-Twitter-Webhooks-Signature-OAuth2` header on every event. Both are implemented in the [full example](#put-it-together) below; the [Webhooks quickstart](/x-api/webhooks/quickstart) explains them in detail.
+    X immediately sends a Challenge-Response Check (CRC) to the URL and re-checks it periodically. Your endpoint must answer the CRC and should verify the `X-Twitter-Webhooks-Signature-OAuth2` header on every event. Both are implemented in the [full example](#put-it-together) below; the [Webhooks quickstart](/x-api/webhooks/quickstart) explains them in detail.
   </Step>
 
   <Step title="Subscribe to the user's replies" icon="/icons/xds/icon-bell.svg">
@@ -269,6 +269,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import threading
 
 import requests
@@ -279,6 +280,7 @@ app = Flask(__name__)
 X_CLIENT_SECRET = os.environ["X_OAUTH2_CLIENT_SECRET"]  # signs CRC and event payloads
 XAI_API_KEY = os.environ["XAI_API_KEY"]
 HIDE_THRESHOLD = 0.90
+CRC_TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{48}")  # X CRC token format
 
 # Replace these in-memory stores with a database.
 user_tokens: dict[str, str] = {}  # user_id -> OAuth 2.0 user access token
@@ -315,6 +317,11 @@ MODERATION_SCHEMA = {
 def sign(secret: str, message: bytes) -> str:
     digest = hmac.new(secret.encode("utf-8"), message, hashlib.sha256).digest()
     return "sha256=" + base64.b64encode(digest).decode("utf-8")
+
+
+def has_valid_signature(message: bytes) -> bool:
+    signature = request.headers.get("X-Twitter-Webhooks-Signature-OAuth2", "")
+    return hmac.compare_digest(sign(X_CLIENT_SECRET, message), signature)
 
 
 def classify_reply(reply_text: str, parent_text: str | None) -> dict:
@@ -386,13 +393,17 @@ def moderate(event: dict) -> None:
 @app.route("/webhook", methods=["GET", "POST"])
 def webhook():
     if request.method == "GET":
-        # Challenge-Response Check
+        # Challenge-Response Check. Validate the request before signing anything.
         crc_token = request.args.get("crc_token", "")
+        nonce = request.args.get("nonce", "")
+        if not CRC_TOKEN_PATTERN.fullmatch(crc_token):
+            return "Invalid crc_token", 400
+        if not has_valid_signature(f"crc_token={crc_token}&nonce={nonce}".encode("utf-8")):
+            return "Invalid signature", 401
         return jsonify({"response_token": sign(X_CLIENT_SECRET, crc_token.encode("utf-8"))})
 
     raw_body = request.get_data()
-    signature = request.headers.get("X-Twitter-Webhooks-Signature-OAuth2", "")
-    if not hmac.compare_digest(sign(X_CLIENT_SECRET, raw_body), signature):
+    if not has_valid_signature(raw_body):
         return "Invalid signature", 401
 
     event = json.loads(raw_body).get("data", {})
@@ -417,6 +428,7 @@ const app = express();
 const X_CLIENT_SECRET = process.env.X_OAUTH2_CLIENT_SECRET; // signs CRC and event payloads
 const XAI_API_KEY = process.env.XAI_API_KEY;
 const HIDE_THRESHOLD = 0.9;
+const CRC_TOKEN_PATTERN = /^[A-Za-z0-9_-]{48}$/; // X CRC token format
 
 // Replace these in-memory stores with a database.
 const userTokens = new Map(); // user_id -> OAuth 2.0 user access token
@@ -450,6 +462,12 @@ const MODERATION_SCHEMA = {
 
 const sign = (secret, message) =>
   "sha256=" + crypto.createHmac("sha256", secret).update(message).digest("base64");
+
+function hasValidSignature(req, message) {
+  const expected = Buffer.from(sign(X_CLIENT_SECRET, message));
+  const received = Buffer.from(req.get("X-Twitter-Webhooks-Signature-OAuth2") ?? "");
+  return expected.length === received.length && crypto.timingSafeEqual(expected, received);
+}
 
 async function classifyReply(replyText, parentText) {
   const userContent = parentText
@@ -518,15 +536,20 @@ async function moderate(event) {
   }
 }
 
-// Challenge-Response Check
+// Challenge-Response Check. Validate the request before signing anything.
 app.get("/webhook", (req, res) => {
-  res.json({ response_token: sign(X_CLIENT_SECRET, String(req.query.crc_token ?? "")) });
+  const { crc_token: crcToken, nonce = "" } = req.query;
+  if (typeof crcToken !== "string" || !CRC_TOKEN_PATTERN.test(crcToken)) {
+    return res.status(400).send("Invalid crc_token");
+  }
+  if (!hasValidSignature(req, `crc_token=${crcToken}&nonce=${nonce}`)) {
+    return res.status(401).send("Invalid signature");
+  }
+  res.json({ response_token: sign(X_CLIENT_SECRET, crcToken) });
 });
 
 app.post("/webhook", express.raw({ type: "application/json" }), (req, res) => {
-  const expected = Buffer.from(sign(X_CLIENT_SECRET, req.body));
-  const received = Buffer.from(req.get("X-Twitter-Webhooks-Signature-OAuth2") ?? "");
-  if (expected.length !== received.length || !crypto.timingSafeEqual(expected, received)) {
+  if (!hasValidSignature(req, req.body)) {
     return res.status(401).send("Invalid signature");
   }
 
