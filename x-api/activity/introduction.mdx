@@ -1,8 +1,8 @@
 ---
 title: X Activity API
 sidebarTitle: Introduction
-description: "Receive real-time activity from the X Platform, including posts, likes, follows, mutes, blocks, DMs, mentions, and livestream chat"
-keywords: ["activity API", "X Activity API", "activity events", "profile updates", "post.create", "post.delete", "post.mention.create", "post.reply.create", "post.quote.create", "post.repost.create", "like.create", "mute.mute", "block.block", "mute events", "block events", "user activity", "real-time events", "activity stream"]
+description: "Receive real-time activity from the X Platform, including posts, likes, follows, mutes, blocks, DMs, mentions, trends, news, and livestream chat"
+keywords: ["activity API", "X Activity API", "activity events", "profile updates", "post.create", "post.delete", "post.mention.create", "post.reply.create", "post.quote.create", "post.repost.create", "like.create", "mute.mute", "block.block", "trends.new", "news.new", "mute events", "block events", "trend events", "user activity", "real-time events", "activity stream"]
 ---
 
 import { BlueprintMark } from "/snippets/blueprint-mark.mdx";
@@ -124,17 +124,27 @@ Legacy DM events pertain to the legacy, unencrypted DM system.
 | `dm.read` | Fired when a user reads the filtered user's unencrypted DM message, or "read receipt" | `user_id` |
 | `dm.indicate_typing` | Fired when a user is typing a message to the filtered user | `user_id` |
 
+### Trend events
+
+Trend events notify you when a new trend surfaces in a geographic location.
+
+| Event Name | Description | Filters |
+| --- | --- | --- |
+| `trends.new` | Fired when a new trend surfaces in a location | `keyword`, `woeid` |
+
+`filter.keyword` is required (4 to 150 characters) and matches `trend_name` as whole words, without regard to case. A leading `#` or `$` is optional on either side: `"mets"` matches `"#Mets win"`, `"world cup"` matches `"FIFA World Cup 2026"`, and `"bit"` does not match `"Bitcoin"`.
+
+Pass an optional `woeid` in [filter qualifiers](#filter-qualifiers) to scope the subscription to a location from [Trend Locations](/x-api/trends/trend-locations/introduction). When `woeid` is omitted, the subscription matches Worldwide (`woeid = 1`) trends only.
+
 ### News events
 
 News events provide updates on trending topics and headlines curated by Grok.
 
 | Event Name | Description | Filters |
 | --- | --- | --- |
-| `news.new` | New grok-curated trends and headlines | `keyword` |
+| `news.new` | New Grok-curated headlines and summaries | `keyword` |
 
-<Note>
-**Enterprise only:** The `news.new` event is only available to Enterprise and Partner tier accounts at this time.
-</Note>
+`filter.keyword` is required (4 to 150 characters).
 
 ### Spaces events
 
@@ -207,6 +217,7 @@ The following qualifiers are currently supported:
 | `conversation_type` | `direct`, `group` | `chat.received`, `chat.sent` |
 | `direction` | `inbound`, `outbound` | `follow.follow`, `follow.unfollow`, `like.create`, `subscriptions.subscribe`, `subscriptions.unsubscribe` |
 | `post_id` | A Post ID | `like.create`, `post.reply.create`, `post.quote.create`, `post.repost.create` |
+| `woeid` | A positive 32-bit integer WOEID | `trends.new` |
 
 The `direction` qualifier is equivalent to the top-level `filter.direction` field. Both remain supported.
 
@@ -264,6 +275,24 @@ A subscription with a `post_id` and a subscription without one for the same even
 
 `post_id` must be a valid Post ID (a numeric ID of up to 19 digits). Invalid values return a 400 error: `Invalid value '<value>' for qualifier 'post_id'; expected a valid post ID`.
 
+Use `woeid` on `trends.new` to match trends in a specific location from [`GET /2/trends/locations`](/x-api/trends/get-trend-locations). For example, to receive `trends.new` events matching `"bitcoin"` in the United States (`23424977`):
+
+```json
+{
+  "event_type": "trends.new",
+  "filter": {
+    "keyword": "bitcoin",
+    "qualifiers": { "woeid": "23424977" }
+  },
+  "webhook_id": "2090847910112202752",
+  "tag": "US bitcoin trends"
+}
+```
+
+When `woeid` is omitted on `trends.new`, the subscription matches Worldwide (`"1"`) trends only. Omitting `woeid` and passing `"qualifiers": { "woeid": "1" }` select the same Worldwide events, so creating the second one for the same `keyword` is rejected with a DuplicateSubscription error (or refreshes `expires_at` when `expires_at` is set). Different `woeid` values do not overlap, so you can create separate `trends.new` subscriptions for the same `keyword` across multiple locations (for example Worldwide, `"23424977"` for the United States, and `"2459115"` for New York).
+
+`woeid` must be a positive 32-bit integer string with no leading zeros. Invalid values return a 400 error: `Invalid value '<value>' for qualifier 'woeid'; expected a positive 32-bit integer WOEID`.
+
 The create, list, and update subscription responses echo `filter.qualifiers` back. The field is omitted when no qualifiers are set.
 
 If you pass an unsupported qualifier key or value, the request returns a 400 error with a descriptive message, for example: `Invalid value 'bogus' for qualifier 'conversation_type'; expected one of: direct, group`.
@@ -280,8 +309,9 @@ Public events are activities that a public user account performs publicly that a
 - Profile updates (bio, picture, banner, location, URL, username changes)
 - Post creation (`post.create`) and deletion (`post.delete`)
 - Broadcast start (`broadcast.start`) and end (`broadcast.end`)
+- Newly surfaced trends (`trends.new`) and Grok-curated news (`news.new`)
 
-For these public events, you can create subscriptions by specifying the user ID in your filter and receive them via XAA.
+For these public events, you can create subscriptions with either your app's bearer token or user-context authentication, specifying `user_id` (or `keyword` for `trends.new` and `news.new`) in your filter.
 
 Posts from protected accounts are not delivered, even for public events.
 
