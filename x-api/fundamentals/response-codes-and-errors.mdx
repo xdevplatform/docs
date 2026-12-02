@@ -131,7 +131,8 @@ This happens when requesting multiple resources and some are unavailable.
 
 <Accordion title="429 Too Many Requests">
 **Rate limited:**
-- Check `x-rate-limit-reset` header for when to retry
+- Wait for the duration in the `retry-after` response header (covers 1-second, 15-minute, and 24-hour limits without clock skew), or fall back to `x-rate-limit-reset`
+- Inspect `limit_scope`, `limit_window`, `limit`, `remaining`, `reset`, and `retry_after` in the JSON body to see which bucket blocked the request
 - Implement exponential backoff
 - Consider caching responses
 - Spread requests across the time window
@@ -167,11 +168,12 @@ This happens when requesting multiple resources and some are unavailable.
 
 ---
 
-## Rate limit headers
+## Request ID and rate limit headers
 
-Every response includes rate limit information:
+Every X API v2 response includes a unique correlation ID in `x-request-id`, along with rate limit headers:
 
 ```
+x-request-id: 48485a3953bb6124
 x-rate-limit-limit: 900
 x-rate-limit-remaining: 847
 x-rate-limit-reset: 1705420800
@@ -179,9 +181,11 @@ x-rate-limit-reset: 1705420800
 
 | Header | Description |
 |:-------|:------------|
-| `x-rate-limit-limit` | Max requests in current window |
-| `x-rate-limit-remaining` | Requests remaining |
-| `x-rate-limit-reset` | Unix timestamp when window resets |
+| `x-request-id` | Unique 16-character hex request identifier stamped on every response (`2xx`, `4xx`, `5xx`). Log this value and include it when troubleshooting or contacting support. |
+| `x-rate-limit-limit` | Max requests in current 15-minute window |
+| `x-rate-limit-remaining` | Requests remaining in current 15-minute window |
+| `x-rate-limit-reset` | Unix epoch timestamp (seconds) when the 15-minute window resets |
+| `retry-after` | Present on `429 Too Many Requests`; delta seconds until the blocking window (`1s`, `15m`, or `24h`) resets |
 
 ---
 
@@ -208,6 +212,7 @@ x-rate-limit-reset: 1705420800
 
 When posting questions about errors, include:
 
+- The `x-request-id` response header value
 - The API endpoint URL
 - Request headers (sanitize credentials)
 - Full error response
