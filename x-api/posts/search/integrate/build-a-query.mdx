@@ -18,6 +18,29 @@ Your queries will be limited depending on which [access level](/x-api/getting-st
 | Self-serve | 512 characters | 1,024 characters |
 | Enterprise | 4,096 characters | 4,096 characters |
 
+### Request size
+
+Search requests are sent with GET, so the query and all other parameters are part of the URL. In addition to the character limits above, the full percent-encoded URL (path, `query`, fields, expansions, and any other parameters) must stay under about **16 KB**. Requests over this size are rejected with `414 URI Too Long` or `431 Request Header Fields Too Large`. Both mean the request itself is too large, not that the query is invalid.
+
+The query limit is counted in characters, but the URL size is counted in bytes after UTF-8 percent-encoding. Most non-ASCII characters take several bytes once encoded:
+
+| Character type | Example | Encoded size |
+| :--- | :--- | :--- |
+| ASCII letters and digits | `a`, `7` | 1 byte |
+| Space | (space) | 3 bytes as `%20`, 1 byte as `+` |
+| Quotes, parentheses, colons | `"`, `(`, `:` | 3 bytes |
+| Accented Latin letters | `é` | 6 bytes |
+| Chinese, Japanese, and Korean characters | `東` | 9 bytes |
+| Emoji | `😀` | 12 bytes |
+
+For example, about 1,700 Japanese characters already encode to more than 15 KB, so a 4,096-character Japanese query cannot be sent in a single request.
+
+If your request is too large:
+
+* Encode spaces as `+` instead of `%20`.
+* Split long `OR` lists across several requests with the same time window, then de-duplicate results by Post `id`.
+* Request only the `tweet.fields`, `user.fields`, `expansions`, and other fields you use.
+
 ---
 
 ## Operator availability
@@ -119,6 +142,14 @@ iphone (ipad OR android)
 
 When [building filtered stream rules](/x-api/posts/filtered-stream/integrate/build-a-rule), keywords with accents only match Posts that also include the accent. For example, `Diacrítica` only matches _Diacrítica_, not _Diacritica_.
 </Note>
+
+---
+
+## Long posts
+
+Search queries are matched against a Post's `text` field. For long posts (more than 280 characters), `text` contains only the first ~280 characters, so keywords, phrases, hashtags, and other text that appear only after that point are not matched.
+
+To get the full text of a long post in the response, request `tweet.fields=note_tweet`. The full text is returned in `note_tweet.text`, but it is not used for matching.
 
 ---
 
