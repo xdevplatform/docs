@@ -14,7 +14,7 @@ Moving from Legacy Direct Messages (`v1.1 direct_messages/*`, `v2 /2/dm_events`,
 | Aspect | Legacy DMs (v1.1 / v2) | X Chat API (`/2/chat`) |
 |:-------|:-----------------------|:-----------------------|
 | **Encryption** | Server-side plaintext (`text`) | End-to-end encrypted & signed via the [Chat XDK](/xchat/xchat-xdk); X relays ciphertext only |
-| **Credentials** | OAuth token only | OAuth 2.0 user token **plus** P-256 identity & signing private keys (backed up via Juicebox PIN or exported key blob) |
+| **Credentials** | OAuth token only | User OAuth token (OAuth 2.0 or OAuth 1.0a with Read, Write, and Direct Messages) **plus** P-256 identity & signing private keys (backed up via Juicebox PIN or exported key blob) |
 | **Starting a 1:1** | One send call | Conversation-key handshake (`POST /2/chat/conversations/{id}/keys`) first if no key exists, then send |
 | **Reading history** | Cross-conversation `GET /2/dm_events` feed | No global feed — list `GET /2/chat/conversations` (`?start_time=`), then page `GET /2/chat/conversations/{id}/events` |
 | **Media** | Uploaded once via general media upload; server-readable | Client-encrypted (`encrypt_file`), uploaded in chunks, downloaded as ciphertext (`media.write` required for **both** upload and download) |
@@ -51,7 +51,18 @@ Every `/2/chat/*` and `/2/users/*/public_keys` route requires **user-context aut
 tweet.read users.read dm.read dm.write media.write offline.access
 ```
 
-If you still sign X Chat calls with OAuth 1.0a during migration, configure your app with **Read, Write and Direct Messages** permissions and reissue user tokens — otherwise routes return `403 oauth1-permissions`.
+### Using OAuth 1.0a during migration
+
+Existing apps do **not** need to migrate to OAuth 2.0 before migrating to X Chat. **OAuth 1.0a user tokens** are supported on:
+
+- **All public `/2/chat/*` and `/2/users/*/public_keys` endpoints** — including public key retrieval (`GET /2/users/{id}/public_keys`, `GET /2/users/public_keys`), key registration, conversation key initialization, sending/reading messages, events, typing/read indicators, group management, message requests, settings, and all four `/2/chat/media/*` upload/download routes.
+- **X Activity API `chat.*` subscriptions and delivery** — creating, listing, updating, and deleting individual subscriptions (`/2/activity/subscriptions`), managing webhooks (`/2/webhooks`), and receiving `chat.received`, `chat.sent`, and other `chat.*` events via webhooks or `GET /2/activity/stream`.
+
+Configure your app with **Read, Write, and Direct Messages** permissions and reissue user tokens if you changed permissions — otherwise routes return `403 oauth1-permissions` and X Activity API drops `chat.*` deliveries.
+
+Only app-level utility routes (`GET /2/activity/stream`, batch `DELETE /2/activity/subscriptions`, and `POST /2/webhooks/replay`) require an **OAuth 2.0 App-Only Bearer token**; these use your app's bearer token and do **not** require end-user OAuth 2.0 tokens.
+
+OAuth 1.0a is scheduled for retirement on **January 31, 2027**. When you are ready to move user tokens to OAuth 2.0 without asking users to re-authorize, use the server-side token exchange in [Migrate from OAuth 1.0a to OAuth 2.0](/fundamentals/authentication/oauth-2-0/oauth-1-0a-token-exchange).
 
 ---
 
@@ -104,7 +115,7 @@ If you still sign X Chat calls with OAuth 1.0a during migration, configure your 
 ## 5. Pre-cutover verification checklist
 
 - [ ] **Zero legacy DM calls remaining:** Audit and remove `/2/dm_events`, `/2/dm_conversations`, v1.1 `direct_messages/*`, `media_category=dm_*`, Account Activity DM webhooks, and XAA `dm.*` subscriptions.
-- [ ] **Auth & scopes verified:** OAuth 2.0 user context with `tweet.read users.read dm.read dm.write media.write offline.access`; App-Only Bearer used **only** on `GET /2/activity/stream`. Media download succeeds (verifies `media.write`).
+- [ ] **Auth & scopes verified:** User-context auth configured — either OAuth 2.0 (`tweet.read users.read dm.read dm.write media.write offline.access`) or OAuth 1.0a (**Read, Write, and Direct Messages**); App-Only Bearer used **only** for app-level routes (`GET /2/activity/stream`, batch subscription delete, webhook replay). Media download succeeds (verifies `media.write` on OAuth 2.0 or DM permission on OAuth 1.0a).
 - [ ] **Key custody & safety verified:** Key architecture chosen per [Handling private keys](/xchat/handling-private-keys) (B2B partner approval obtained if holding keys for third-party business accounts); brand account's official X app still works after onboarding; no PIN persisted or logged; Juicebox `unlock()` never auto-retried on failure; `public_key_version` rotation monitored.
 - [ ] **Core round-trips tested:** New 1:1 key handshake → encrypted send (retry reuses identical payload, produces one message) → `chat.received` / `chat.sent` / `chat.conversation.join` delivery & decrypt → encrypted media upload/download round-trip → message request accept → group create.
 - [ ] **Allowlist cutover (Enterprise):** After cutover, coordinate with your X account representative to remove the app from the enterprise legacy-DM allowlist so new 1:1s encrypt cleanly.
