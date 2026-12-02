@@ -2,7 +2,7 @@
 title: "Send images and files in X Chat"
 sidebarTitle: Media
 description: "Share images and file attachments in your encrypted chats: encrypt, upload, send, download, and decrypt media with the Chat XDK."
-keywords: ["X Chat media", "encrypted images", "file attachments", "encrypt_stream", "media upload", "media download"]
+keywords: ["X Chat media", "encrypted images", "file attachments", "encrypt_file", "media upload", "media download"]
 ---
 
 Images and other files are encrypted client-side with the Chat XDK (`encrypt_file` / `decrypt_file`), uploaded via the **`/2/chat/media/upload`** routes (sidebar **API reference → Media**), and referenced by **`media_hash_key`** inside `encrypt_message`.
@@ -42,10 +42,12 @@ flowchart LR
 
 ## Encrypt
 
+Read the MIME type and dimensions from the plaintext for the attachment descriptor. Encrypt the file only after `encrypt_message` has returned `payload` for a message that lists this `media_hash_key` (see [Send with an attachment](#send-with-an-attachment)). `encrypt_file` derives the file key from that message. Pass the same conversation key and version you passed to `encrypt_message`, or omit both to resolve them from the key cache.
+
 <Tabs>
   <Tab title="Python">
     ```python
-    from chat_xdk import detect_mime_type, detect_image_dimensions
+    from chat_xdk import EncryptFileParams, detect_mime_type, detect_image_dimensions
 
     with open("photo.jpg", "rb") as f:
         plaintext = f.read()
@@ -54,7 +56,14 @@ flowchart LR
     dims = detect_image_dimensions(plaintext)
     width, height = dims if dims else (0, 0)
 
-    encrypted_blob = chat.encrypt_stream(plaintext, raw_conv_key)
+    # payload: from encrypt_message with media_hash_key in its attachments
+    encrypted_blob = chat.encrypt_file(EncryptFileParams(
+        plaintext,
+        payload.event_b64,
+        media_hash_key,
+        conversation_key=raw_conv_key,
+        conversation_key_version=conversation_key_version,
+    ))
     ```
   </Tab>
   <Tab title="TypeScript">
@@ -68,19 +77,30 @@ flowchart LR
     const width = dims?.width ?? 0;
     const height = dims?.height ?? 0;
 
-    const encryptedBlob = chat.encryptStream(plaintext, rawConvKey);
+    // payload: from encryptMessage with mediaHashKey in its attachments
+    const encryptedBlob = chat.encryptFile({
+      file: plaintext,
+      eventB64: payload.eventB64,
+      mediaHashKey,
+      conversationKey: rawConvKey,
+      conversationKeyVersion,
+    });
     ```
   </Tab>
   <Tab title="Rust">
     ```rust
-    use chat_xdk_core::{detect_image_dimensions, detect_mime_type};
+    use chat_xdk_core::{detect_image_dimensions, detect_mime_type, EncryptFileParams};
 
     let plaintext = std::fs::read("photo.jpg")?;
     let _mime = detect_mime_type(&plaintext);
     let dims = detect_image_dimensions(&plaintext);
     let (width, height) = dims.map(|d| (d.width as i64, d.height as i64)).unwrap_or((0, 0));
+    // payload: from encrypt_message with media_hash_key in its attachments
     // conv_key: &XChatConversationKey from extract_conversation_keys / decrypt_conversation_key
-    let encrypted_blob = chat.encrypt_stream(&plaintext, &conv_key)?;
+    let encrypted_blob = chat.encrypt_file(
+        &EncryptFileParams::new(plaintext.clone(), &payload.event_b64, media_hash_key.clone())
+            .with_conversation_key(conv_key.to_bytes(), &conversation_key_version),
+    )?;
     ```
   </Tab>
   <Tab title="Go">
@@ -89,7 +109,14 @@ flowchart LR
     mime, _ := chatxdk.DetectMimeType(plaintext)
     dims, _ := chatxdk.DetectImageDimensions(plaintext)
     _ = mime
-    encrypted, err := chat.EncryptStream(plaintext, rawConvKey)
+    // payload: from EncryptMessage with mediaHashKey in its attachments
+    encrypted, err := chat.EncryptFile(chatxdk.EncryptFileParams{
+        File:                   plaintext,
+        EventB64:               payload.EventB64,
+        MediaHashKey:           mediaHashKey,
+        ConversationKey:        rawConvKey,
+        ConversationKeyVersion: conversationKeyVersion,
+    })
     _ = dims
     _ = encrypted
     ```
@@ -103,12 +130,18 @@ flowchart LR
     var dims = ChatXdkUtilities.DetectImageDimensions(plaintext);
     int width = (int)(dims?.Width ?? 0);
     int height = (int)(dims?.Height ?? 0);
-    byte[] encryptedBlob = chat.EncryptStream(plaintext, rawConvKey);
+    // payload: from EncryptMessage with mediaHashKey in its attachments
+    byte[] encryptedBlob = chat.EncryptFile(new EncryptFileParams(plaintext, payload.EventB64, mediaHashKey)
+    {
+        ConversationKey = rawConvKey,
+        ConversationKeyVersion = conversationKeyVersion,
+    });
     ```
   </Tab>
   <Tab title="Java">
     ```java
     import com.x.chatxdk.ChatXdkUtilities;
+    import com.x.chatxdk.Types.EncryptFileParams;
     import com.x.chatxdk.Types.ImageDimensions;
 
     byte[] plaintext = Files.readAllBytes(Path.of("photo.jpg"));
@@ -116,12 +149,16 @@ flowchart LR
     ImageDimensions dims = ChatXdkUtilities.detectImageDimensions(plaintext);
     int width = dims != null ? (int) dims.width : 0;
     int height = dims != null ? (int) dims.height : 0;
-    byte[] encryptedBlob = chat.encryptStream(plaintext, rawConvKey);
+    // payload: from encryptMessage with mediaHashKey in its attachments
+    EncryptFileParams fileParams = new EncryptFileParams(plaintext, payload.eventB64, mediaHashKey);
+    fileParams.conversationKey = rawConvKey;
+    fileParams.conversationKeyVersion = conversationKeyVersion;
+    byte[] encryptedBlob = chat.encryptFile(fileParams);
     ```
   </Tab>
 </Tabs>
 
-`encrypt_stream` / `decrypt_stream` process the whole payload in memory. For large files, `stream_encryptor()` / `stream_decryptor()` return incremental objects (`StreamEncryptor` / `StreamDecryptor`): feed chunks with `push`, then call `finish` once; `finish` errors if the stream was truncated.
+`encrypt_file` / `decrypt_file` process the whole file in memory. For large files, `file_encryptor` / `file_decryptor` take the same parameters without the file bytes and return incremental objects: feed chunks with `push`, then call `finish` once; `finish` errors if the file was truncated.
 
 ---
 
@@ -287,37 +324,23 @@ The conversation key pair can be omitted entirely: with `set_cache_keys(true)` e
 
 Path: [`GET /2/chat/media/{conversation_id}/{media_hash_key}`](/x-api/chat/download-chat-media). Response body is ciphertext. On inbound messages, read `media_hash_key` from decrypted attachments / `media_hashes`.
 
-**Pick the key by the event's key version.** Each decrypted message event carries the `keyVersion` (JS; `key_version` in the other bindings) its content was encrypted under. Decrypt an attachment with the conversation key for **that** version (`conversationKeys.keys[event.keyVersion]`), not the latest. After a key rotation (for example a member add), the latest key cannot decrypt media attached to older messages.
+`decrypt_file` takes the downloaded bytes, the base64 event of the message that carries the file (as passed to `decrypt_event`), the conversation's key map, and the `media_hash_key`. It finds the attachment in that event and derives the file key from the conversation key for the message's own key version.
 
-<Tabs>
-  <Tab title="Python">
-    ```python
-    keys = result["conversation_keys"]["keys"]
-    key_for_media = keys[event["key_version"]]   # not the latest version
-    plaintext = chat.decrypt_stream(encrypted_blob, key_for_media)
-    ```
-  </Tab>
-  <Tab title="TypeScript">
-    ```typescript
-    const keys = result.conversationKeys.keys;
-    const keyForMedia = keys[event.keyVersion]; // not the latest version
-    const plaintext = chat.decryptStream(encryptedBlob, keyForMedia);
-    ```
-  </Tab>
-</Tabs>
+**Pass the full key map, not only the latest key.** After a key rotation (for example a member add), the latest key cannot decrypt media attached to older messages, so the map must hold the version the message was encrypted under (for example `conversation_keys.keys` from `decrypt_events`). With `set_cache_keys(true)`, pass an empty map to use the cached keys.
 
 <Tabs>
   <Tab title="Python">
     ```python
     import requests
-    from chat_xdk import detect_mime_type
+    from chat_xdk import DecryptFileParams, detect_mime_type
 
     api_id = conversation_id.replace(":", "-")
     url = f"https://api.x.com/2/chat/media/{api_id}/{media_hash_key}"
     r = requests.get(url, headers={"Authorization": f"Bearer {access_token}"})
     r.raise_for_status()
 
-    plaintext = chat.decrypt_stream(r.content, raw_conv_key)
+    # event_b64: the message's event; keys: result["conversation_keys"]["keys"]
+    plaintext = chat.decrypt_file(DecryptFileParams(r.content, event_b64, keys, media_hash_key))
     mime = detect_mime_type(plaintext) or "application/octet-stream"
     ```
   </Tab>
@@ -331,7 +354,13 @@ Path: [`GET /2/chat/media/{conversation_id}/{media_hash_key}`](/x-api/chat/downl
       { headers: { Authorization: `Bearer ${accessToken}` } },
     );
     const encryptedBlob = new Uint8Array(await res.arrayBuffer());
-    const plaintext = chat.decryptStream(encryptedBlob, rawConvKey);
+    // eventB64: the message's event; keys: result.conversationKeys.keys
+    const plaintext = chat.decryptFile({
+      encrypted: encryptedBlob,
+      eventB64,
+      conversationKeys: keys,
+      mediaHashKey,
+    });
     const mime = detectMimeType(plaintext) ?? 'application/octet-stream';
     ```
   </Tab>
@@ -343,8 +372,13 @@ Path: [`GET /2/chat/media/{conversation_id}/{media_hash_key}`](/x-api/chat/downl
         .header("Authorization", &auth)
         .send()?
         .bytes()?;
-    // conv_key: &XChatConversationKey from extract_conversation_keys / decrypt_conversation_key
-    let plaintext = chat.decrypt_stream(&encrypted_blob, &conv_key)?;
+    // event_b64: the message's event; keys: result.conversation_keys.keys
+    let plaintext = chat.decrypt_file(&DecryptFileParams::new(
+        encrypted_blob.to_vec(),
+        &event_b64,
+        keys.clone(),
+        &media_hash_key,
+    ))?;
     ```
   </Tab>
   <Tab title="Go">
@@ -354,8 +388,15 @@ Path: [`GET /2/chat/media/{conversation_id}/{media_hash_key}`](/x-api/chat/downl
     req, _ := http.NewRequest(http.MethodGet, url, nil)
     req.Header.Set("Authorization", "Bearer "+accessToken)
     resp, err := http.DefaultClient.Do(req)
-    // read body into []byte → chat.DecryptStream(encryptedBlob, rawConvKey)
+    // read resp.Body into encryptedBlob; keys: result.ConversationKeys.Keys
+    plaintext, err := chat.DecryptFile(chatxdk.DecryptFileParams{
+        Encrypted:        encryptedBlob,
+        EventB64:         eventB64,
+        ConversationKeys: keys,
+        MediaHashKey:     mediaHashKey,
+    })
     _ = resp
+    _ = plaintext
     _ = err
     ```
   </Tab>
@@ -364,7 +405,8 @@ Path: [`GET /2/chat/media/{conversation_id}/{media_hash_key}`](/x-api/chat/downl
     var apiId = conversationId.Replace(':', '-');
     byte[] encryptedBlob = await http.GetByteArrayAsync(
         $"https://api.x.com/2/chat/media/{apiId}/{mediaHashKey}");
-    byte[] plaintext = chat.DecryptStream(encryptedBlob, rawConvKey);
+    // eventB64: the message's event; keys: result.ConversationKeys.Keys
+    byte[] plaintext = chat.DecryptFile(new DecryptFileParams(encryptedBlob, eventB64, keys, mediaHashKey));
     string? mime = ChatXdkUtilities.DetectMimeType(plaintext);
     ```
   </Tab>
@@ -377,7 +419,8 @@ Path: [`GET /2/chat/media/{conversation_id}/{media_hash_key}`](/x-api/chat/downl
         .GET()
         .build();
     byte[] encryptedBlob = http.send(req, HttpResponse.BodyHandlers.ofByteArray()).body();
-    byte[] plaintext = chat.decryptStream(encryptedBlob, rawConvKey);
+    // eventB64: the message's event; keys: result.conversationKeys.keys
+    byte[] plaintext = chat.decryptFile(new DecryptFileParams(encryptedBlob, eventB64, keys, mediaHashKey));
     String mime = ChatXdkUtilities.detectMimeType(plaintext);
     ```
   </Tab>
