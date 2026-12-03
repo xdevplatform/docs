@@ -104,9 +104,9 @@ Every `/2/chat/*` and `/2/users/*/public_keys` route requires **user-context aut
   </Tab>
 
   <Tab title="OAuth 1.0a (Until Jan 31, 2027)">
-    OAuth 1.0a user tokens **work with X Chat endpoints** during migration — including `GET` / `POST /2/users/{id}/public_keys` and `POST /2/activity/subscriptions` for chat events. Welcome-message endpoints currently require OAuth 2.0 (OAuth 1.0a support is being added).
+    OAuth 1.0a user tokens **work with every X Chat endpoint** during migration — including welcome messages, welcome-message rules, surveys, media upload and download, `GET` / `POST /2/users/{id}/public_keys`, and `POST /2/activity/subscriptions` for chat events.
 
-    - **Required app permission:** Configure **"Read, Write and Direct Messages"** permissions, otherwise routes return `403 oauth1-permissions`. Tokens keep the permissions they were originally granted: if your app already has this permission, existing tokens keep working; if you change the permission, users must re-authorize.
+    - **Required app permission:** Configure **"Read, Write and Direct Messages"** permissions. Every X Chat route, including send, typing, read and unread, group creation, and media, requires it: apps with **"Read"** or **"Read and Write"** get `403 oauth1-permissions`. Tokens keep the permissions they were originally granted: if your app already has this permission, existing tokens keep working; if you change the permission, users must re-authorize.
     - **`chat-xdk` is auth-agnostic:** The Chat XDK only encrypts, decrypts, and signs locally — it never calls the X API with your token, so you can sign HTTP requests with either OAuth 1.0a or OAuth 2.0.
     - **Plan your move before January 31, 2027:** OAuth 1.0a retires on **January 31, 2027**. Use the [OAuth 1.0a to OAuth 2.0 token exchange](/fundamentals/authentication/oauth-2-0/oauth-1-0a-token-exchange) to move existing users without a consent screen:
 
@@ -147,7 +147,7 @@ Every `/2/chat/*` and `/2/users/*/public_keys` route requires **user-context aut
     | `DELETE /1.1/direct_messages/events/destroy.json` | `POST /2/chat/conversations/{id}/messages/delete` |
     | `POST /1.1/direct_messages/indicate_typing.json` | `POST /2/chat/conversations/{id}/typing` (empty body) |
     | `POST /1.1/direct_messages/mark_read.json` | `POST /2/chat/conversations/{id}/read` (empty body marks up to newest; pass `action_signatures` to target a specific event — fields like `seen_until_sequence_id` are ignored) |
-    | `direct_messages/welcome_messages/*` & surveys | X Chat versions exist in v2 (welcome-message endpoints currently require OAuth 2.0; OAuth 1.0a support is being added). Contact your X account representative for v2 partner onboarding. |
+    | `direct_messages/welcome_messages/*` & surveys | X Chat versions exist in v2 and accept OAuth 2.0 or OAuth 1.0a user tokens (OAuth 1.0a needs **"Read, Write and Direct Messages"**). Contact your X account representative for v2 partner onboarding. |
     | `custom_profiles/*` | *No equivalent* |
     | `POST /1.1/media/upload.json` (`media_category=dm_*`) & `GET ton.twitter.com/1.1/ton/data/dm/…` | `POST /2/chat/media/upload/initialize` → `/{id}/append` → `/{id}/finalize` and `GET /2/chat/media/{conversation_id}/{media_hash_key}` |
   </Tab>
@@ -178,7 +178,7 @@ Every `/2/chat/*` and `/2/users/*/public_keys` route requires **user-context aut
     | `CRUD /2/webhooks` & `POST /2/webhooks/replay` | Unchanged (set `webhook_id` on your subscription), or stream with `GET /2/activity/stream` (app Bearer token; run one consumer per app) |
 
     <Note>
-    - **Auth:** `POST /2/activity/subscriptions` accepts both OAuth 2.0 user tokens (`dm.read`) and OAuth 1.0a user tokens (**"Read, Write and Direct Messages"**) for `chat.*` events.
+    - **Auth:** `POST /2/activity/subscriptions` accepts both OAuth 2.0 user tokens (`dm.read`) and OAuth 1.0a user tokens (**"Read, Write and Direct Messages"**) for `chat.*` events. OAuth 1.0a tokens without that permission get `403 oauth1-permissions` when subscribing to `chat.*` or `dm.*` events.
     - **Group joins:** Subscribe to `chat.conversation.join` so bots learn when added to a group and receive the group conversation key.
     - **During cutover:** Unencrypted conversations still arrive as `dm.received` — subscribe to both `dm.received` and `chat.received` and deduplicate until cutover completes.
     - **Sender profiles:** Chat events currently carry user IDs only, not names or profiles. Look up profiles with `GET /2/users?ids=...` or `GET /2/chat/conversations?expansions=participant_ids&user.fields=...` and cache by user ID (`includes.users` hydration is being added to chat events).
@@ -492,7 +492,7 @@ For SDK-specific cryptography, backup recovery, and decryption issues, see [Fix 
   <Tab title="Sign-in & permissions">
     <AccordionGroup>
       <Accordion title="Do I have to switch to OAuth 2.0 to use X Chat?">
-        No. OAuth 1.0a user tokens work with the X Chat endpoints, including the endpoints that look up and register a user's public keys. Welcome-message endpoints currently require OAuth 2.0 (OAuth 1.0a support is being added). App-Only Bearer tokens do not work on X Chat endpoints, so use user-context tokens.
+        No. OAuth 1.0a user tokens work with the X Chat endpoints, including welcome messages, surveys, and the endpoints that look up and register a user's public keys. Your app needs the **"Read, Write and Direct Messages"** permission. App-Only Bearer tokens do not work on X Chat endpoints, so use user-context tokens.
 
         OAuth 1.0a itself retires on **January 31, 2027**, so plan your move to OAuth 2.0 before then. The [OAuth 1.0a to OAuth 2.0 token exchange](/fundamentals/authentication/oauth-2-0/oauth-1-0a-token-exchange) moves existing users with DM permission over without asking them to reconnect.
       </Accordion>
@@ -588,7 +588,7 @@ For SDK-specific cryptography, backup recovery, and decryption issues, see [Fix 
       </Accordion>
 
       <Accordion title="Can I create webhook subscriptions with OAuth 1.0a?">
-        Yes. `POST /2/activity/subscriptions` accepts OAuth 1.0a user tokens for chat events if the app has the **"Read, Write and Direct Messages"** permission. With OAuth 2.0, the token needs the `dm.read` scope.
+        Yes. `POST /2/activity/subscriptions` accepts OAuth 1.0a user tokens for chat events if the app has the **"Read, Write and Direct Messages"** permission (without it, `chat.*` and `dm.*` subscriptions return `403 oauth1-permissions`). With OAuth 2.0, the token needs the `dm.read` scope.
       </Accordion>
 
       <Accordion title="The chat events don't include the sender's name or profile. How do I get them?">
@@ -610,7 +610,7 @@ For SDK-specific cryptography, backup recovery, and decryption issues, see [Fix 
       <Accordion title="What about attachments, welcome messages, and surveys?">
         X Chat has its own encrypted media upload and download endpoints (see [Media](/xchat/media)). Chat media downloads are encrypted and must be decrypted with `chat-xdk`; with OAuth 2.0, downloads require the `media.write` scope. Legacy DM media IDs do not work on X Chat media endpoints and return `404`.
 
-        Welcome messages and surveys also have X Chat versions in the API. Welcome-message endpoints currently require OAuth 2.0 (OAuth 1.0a support is being added).
+        Welcome messages and surveys also have X Chat versions in the API. They accept OAuth 2.0 and OAuth 1.0a user tokens; with OAuth 1.0a, your app needs the **"Read, Write and Direct Messages"** permission.
       </Accordion>
 
       <Accordion title="What are the X Chat rate limits?">
