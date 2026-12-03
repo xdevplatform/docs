@@ -68,6 +68,19 @@ App walkthrough: [Getting Started](/xchat/getting-started). Sample bots: [chat-x
 
     Available on Maven Central. The jar bundles the native library for macOS (arm64, x64), Linux (x64, arm64), and Windows (x64); no `jna.library.path` setup is needed. Import from `com.x.chatxdk`. Requires JDK 8+.
   </Tab>
+  <Tab title="Ruby">
+    ```bash
+    gem install chat_xdk
+    ```
+
+    Or in your `Gemfile`:
+
+    ```ruby
+    gem "chat_xdk"
+    ```
+
+    Available on RubyGems. Published platform gems bundle the native library for macOS (`arm64-darwin`, `x86_64-darwin`), Linux (`x86_64-linux`, `aarch64-linux`), and Windows (`x64-mingw-ucrt`); no Rust toolchain is needed. Import with `require "chat_xdk"` (`ChatXdk`). Requires Ruby 3.0+.
+  </Tab>
 </Tabs>
 
 ---
@@ -257,13 +270,46 @@ The snippets use the two **optional** session stores for the shortest call forms
     }
     ```
   </Tab>
+  <Tab title="Ruby">
+    ```ruby
+    require "chat_xdk"
+
+    ChatXdk::Chat.open do |chat|
+      chat.import_keys(ChatXdk::ImportKeysParams.new(keys: private_key_bytes, signing_key_version: signing_key_version))
+      # Or ChatXdk::Chat.open(juicebox_config_json) { |chat| chat.unlock("YOUR_PASSCODE") ... }
+
+      # Session defaults: identity for signing, stored signing keys for
+      # verification, opt-in cache for conversation keys
+      chat.set_identity(ChatXdk::SetIdentityParams.new(user_id: my_user_id, signing_key_version: signing_key_version))
+      chat.set_signing_keys(signing_keys) # all participants
+      chat.set_cache_keys(true)
+
+      # Batch-decrypt the backlog; senders verify against the stored keys
+      result = chat.decrypt_events(ChatXdk::DecryptEventsParams.new(events: raw_events))
+      result.events.each do |dm|
+        if dm.event["type"] == "Message"
+          puts "#{dm.event['sender_id']}: #{dm.event.dig('content', 'text')}"
+        end
+      end
+
+      # Decrypt one live event with the cached conversation key
+      event = chat.decrypt_event(ChatXdk::DecryptEventParams.new(event_b64: one_event_b64))
+
+      # Encrypt and sign as the session identity, under the cached key
+      payload = chat.encrypt_message(
+        ChatXdk::EncryptMessageParams.new(conversation_id: event["conversation_id"], text: "Hi!")
+      )
+      message_id = payload.message_id # SDK-generated; send as message_id
+    end
+    ```
+  </Tab>
 </Tabs>
 
 ---
 
 ## Lifecycle and keys
 
-Construct the SDK, store private keys (passcode-protected secure key backup or a local key blob), register **public** keys with the X Chat API, and call **`set_identity(user_id, signing_key_version)`** after unlock or import. It sets the sender and signing-key version every signed action defaults to, so the encrypt and prepare methods work without per-call identity arguments. Call `generate_keypairs` once per device/app identity; post the registration payload to the public-keys endpoint. Use `setup` / `unlock` (and related passcode helpers) for secure key backup on every binding. `export_keys` / `import_keys` (raw key-blob persistence for bots and servers) are available on the **native bindings only**: Python, Go, .NET, JVM, and Rust. The JS/WASM binding does not expose raw key export or import: in a browser any script that reaches the instance could exfiltrate the identity, so JS keeps keys inside secure key backup. A JS server that wants to avoid a backup-realm round-trip per request should reuse one unlocked `Chat` instance across requests, or run a native binding where key blobs are supported.
+Construct the SDK, store private keys (passcode-protected secure key backup or a local key blob), register **public** keys with the X Chat API, and call **`set_identity(user_id, signing_key_version)`** after unlock or import. It sets the sender and signing-key version every signed action defaults to, so the encrypt and prepare methods work without per-call identity arguments. Call `generate_keypairs` once per device/app identity; post the registration payload to the public-keys endpoint. Use `setup` / `unlock` (and related passcode helpers) for secure key backup on every binding. `export_keys` / `import_keys` (raw key-blob persistence for bots and servers) are available on the **native bindings only**: Python, Ruby, Go, .NET, JVM, and Rust. The JS/WASM binding does not expose raw key export or import: in a browser any script that reaches the instance could exfiltrate the identity, so JS keeps keys inside secure key backup. A JS server that wants to avoid a backup-realm round-trip per request should reuse one unlocked `Chat` instance across requests, or run a native binding where key blobs are supported.
 
 The SDK also needs the version the X API reports for your registered public key, so key-change entries targeting other versions are skipped. `set_identity` records it together with the user id; `import_keys` accepts it directly as an optional argument (Rust and Go use `import_keys_with_version` / `ImportKeysWithVersion`).
 
@@ -352,6 +398,25 @@ The SDK also needs the version the X API reports for your registered public key,
     }
     ```
   </Tab>
+  <Tab title="Ruby">
+    ```ruby
+    require "chat_xdk"
+
+    # Secure key backup (Juicebox)
+    ChatXdk::Chat.open(juicebox_config_json) do |chat|
+      chat.setup("YOUR_PASSCODE") # or chat.unlock("YOUR_PASSCODE")
+      chat.set_identity(ChatXdk::SetIdentityParams.new(user_id: user_id, signing_key_version: version))
+      publics = chat.get_public_keys
+    end
+
+    # Key blob (server / bot)
+    ChatXdk::Chat.open do |chat|
+      chat.import_keys(ChatXdk::ImportKeysParams.new(keys: secret_blob, signing_key_version: version))
+      chat.set_identity(ChatXdk::SetIdentityParams.new(user_id: user_id, signing_key_version: version))
+      blob = chat.export_keys # treat as a password
+    end
+    ```
+  </Tab>
 </Tabs>
 
 The secure key backup config accepts three shapes: the X API `juicebox_config` object (recommended; passed verbatim), a full `sdk_config` wrapper, or a bare `token_map`.
@@ -359,7 +424,7 @@ The secure key backup config accepts three shapes: the X API `juicebox_config` o
 Optional: signature verification is **on by default** (`reject_unverified = true`); call `set_reject_unverified(false)` to disable it (not recommended); `update_config` if backup realm config changes; `is_unlocked` / `has_identity_key` for UI state. Full field lists live in the [chat-xdk repo](https://github.com/xdevplatform/chat-xdk) stubs.
 
 <Note>
-**Outbound feature-switch check:** Python, JS, Go, .NET, and JVM bindings make an anonymous `GET https://api.x.com/2/chat/features` request to select the current v1 message and media encryption format. Allowlist this URL in firewalled environments — if blocked, the SDK silently falls back to v0.
+**Outbound feature-switch check:** Python, JS, Go, .NET, JVM, and Ruby bindings make an anonymous `GET https://api.x.com/2/chat/features` request to select the current v1 message and media encryption format. Allowlist this URL in firewalled environments — if blocked, the SDK silently falls back to v0.
 </Note>
 
 ---
@@ -456,6 +521,16 @@ Use `extract_conversation_keys` on key-change event payloads to rebuild `{ keys,
     ConversationKeyBundle extracted = chat.extractConversationKeys(keyChangeBlobs);
     byte[] raw = extracted.keys.get(extracted.latestVersion);
     byte[] one = chat.decryptConversationKey(encryptedBlob);
+    ```
+  </Tab>
+  <Tab title="Ruby">
+    ```ruby
+    prepared = chat.prepare_conversation_key_change(
+      ChatXdk::ConversationKeyChangeParams.new(public_keys: participants)
+    )
+    extracted = chat.extract_conversation_keys(key_change_blobs)
+    raw = extracted.keys[extracted.latest_version]
+    one = chat.decrypt_conversation_key(encrypted_blob)
     ```
   </Tab>
 </Tabs>
@@ -557,6 +632,25 @@ Verification is mandatory by default: omitting signing keys never skips it. With
     JsonNode live = chat.decryptEvent(oneEventB64, cached, signingKeys);
     ```
   </Tab>
+  <Tab title="Ruby">
+    ```ruby
+    signing_keys = api_public_keys.map do |row|
+      ChatXdk::SigningKeyEntry.new(
+        user_id: uid,
+        public_key_version: row["public_key_version"].to_s,
+        public_key: row["signing_public_key"],
+        identity_public_key: row["public_key"],
+        identity_public_key_signature: row["identity_public_key_signature"]
+      )
+    end
+
+    result = chat.decrypt_events(ChatXdk::DecryptEventsParams.new(events: raw_events, signing_keys: signing_keys))
+    cached = result.conversation_keys.keys
+    live = chat.decrypt_event(
+      ChatXdk::DecryptEventParams.new(event_b64: one_event_b64, conversation_keys: cached, signing_keys: signing_keys)
+    )
+    ```
+  </Tab>
 </Tabs>
 
 ---
@@ -565,7 +659,7 @@ Verification is mandatory by default: omitting signing keys never skips it. With
 
 **`encrypt_message(conversation_id, text)`** builds the signed ciphertext for a text message; optional `entities`, `attachments` (via `media_hash_key`), `quick_reply`, `should_notify`, and `ttl_msec`. Encrypted message payloads are capped at **20 KB** (~11,000 UTF-8 plaintext bytes). The sender identity resolves from the session (`set_identity`) and the conversation key from the opt-in key cache (`set_cache_keys`), or pass `sender_id` / `signing_key_version` and `conversation_key` + `conversation_key_version` explicitly. The SDK generates the **`message_id`** (a UUID embedded in the signed event) and returns it on the payload. Never mint your own; reuse the same payload on retries so an id is never minted twice. Map the payload into the send-message body: `message_id` → **`message_id`**, `encrypted_content` → **`encoded_message_create_event`**, `encoded_event_signature` → **`encoded_message_event_signature`**.
 
-**Quick replies and clickable URLs.** Pass `quick_reply` on `encrypt_message` or `encrypt_reply` (supported across all bindings since v0.5.1) with either a `request` (`options: { id, options: [{ id, label, metadata, description }] }`) to present selectable choices, or a `response` (`options: { request_id, metadata, selected_option_id }`) when answering one; user selections arrive in decrypted `content.quick_reply` (`quickReply` in JS). The SDK does **not** auto-extract URLs or mentions from `text`: to make links clickable in X Chat clients, pass explicit `entities` (`"url"`, `"mention"`, etc.) with **UTF-8 byte offsets** (`start` inclusive, `end` exclusive — `EntityDescriptor` in Rust/.NET/JVM, `[start, end, type]` tuples in Python/JS/Go).
+**Quick replies and clickable URLs.** Pass `quick_reply` on `encrypt_message` or `encrypt_reply` (supported across all bindings since v0.5.1) with either a `request` (`options: { id, options: [{ id, label, metadata, description }] }`) to present selectable choices, or a `response` (`options: { request_id, metadata, selected_option_id }`) when answering one; user selections arrive in decrypted `content.quick_reply` (`quickReply` in JS). The SDK does **not** auto-extract URLs or mentions from `text`: to make links clickable in X Chat clients, pass explicit `entities` (`"url"`, `"mention"`, etc.) with **UTF-8 byte offsets** (`start` inclusive, `end` exclusive — `EntityDescriptor` in Rust/.NET/JVM/Ruby, `[start, end, type]` tuples in Python/JS/Go).
 
 **Replies are event-based.** `encrypt_reply(conversation_id, text, reply_to_event)` takes the base64 raw event being replied to. The SDK derives the quoted preview (sequence id, sender, text, entities, attachments) from it and embeds the signed original in the outgoing message so recipients can validate the quote. Pass `reply_to_ckces` (the raw key-change events) when the original was encrypted under an older key version than the reply. When the original was **edited**, pass the raw edit event as `reply_to_edit_event`: the preview then quotes what the message says now (its text and entities come from the edit), and the edit travels alongside the original for the receiver to check. The explicit `reply_to_*` fields remain as overrides for callers that no longer hold the raw event.
 
@@ -730,6 +824,30 @@ The conversation id passed to `encrypt_message` / `encrypt_reply` can be any for
     String title = chat.decrypt(nameCt, rawKey);
     ```
   </Tab>
+  <Tab title="Ruby">
+    ```ruby
+    payload = chat.encrypt_message(
+      ChatXdk::EncryptMessageParams.new(conversation_id: conversation_id, text: "Hello")
+    )
+    # Send body: payload.message_id -> message_id,
+    # payload.encoded_message_create_event -> encoded_message_create_event,
+    # payload.encoded_message_event_signature -> encoded_message_event_signature
+
+    reply = chat.encrypt_reply(
+      ChatXdk::EncryptReplyParams.new(
+        conversation_id: conversation_id,
+        text: "Sounds good",
+        reply_to_event: original_event_b64
+      )
+    )
+
+    reaction = ChatXdk::EncryptReactionParams.new(emoji: "👍", target_event: original_event_b64)
+    add = chat.encrypt_add_reaction(reaction)
+    remove = chat.encrypt_remove_reaction(reaction)
+
+    title = chat.decrypt(encrypted_group_name_b64, raw_key)
+    ```
+  </Tab>
 </Tabs>
 
 ---
@@ -782,6 +900,21 @@ For message attachments in the current (v1) format, initialize the upload first 
     byte[] plain = chat.decryptStream(ciphertext, rawKey);
     ```
   </Tab>
+  <Tab title="Ruby">
+    ```ruby
+    # File attached to a message:
+    ciphertext = chat.encrypt_file(
+      ChatXdk::EncryptFileParams.new(file: file_bytes, event_b64: payload.event_b64, media_hash_key: media_hash_key)
+    )
+    plain = chat.decrypt_file(
+      ChatXdk::DecryptFileParams.new(encrypted: ciphertext, event_b64: event_b64, conversation_keys: keys, media_hash_key: media_hash_key)
+    )
+
+    # Standalone file under a key you already hold (such as a group avatar):
+    enc_avatar = chat.encrypt_file_with_key(ChatXdk::EncryptFileWithKeyParams.new(file: avatar_bytes, key: raw_key))
+    dec_avatar = chat.decrypt_file_with_key(ChatXdk::DecryptFileWithKeyParams.new(encrypted: enc_avatar, key: raw_key))
+    ```
+  </Tab>
 </Tabs>
 
 ### Incremental streaming for large media
@@ -826,7 +959,7 @@ For large files, avoid holding the whole payload in memory: `stream_encryptor()`
 
 ## Utilities
 
-Base64/hex helpers, MIME sniffing, and image dimensions are available as module-level functions (Python/JS/Rust/Go) or `ChatXdkUtilities` (C#/Java): useful when building attachment metadata without pulling in extra libraries.
+Base64/hex helpers, MIME sniffing, and image dimensions are available as module-level functions (Python/JS/Rust/Go/Ruby) or `ChatXdkUtilities` (C#/Java): useful when building attachment metadata without pulling in extra libraries.
 
 <Tabs>
   <Tab title="Python">
@@ -911,6 +1044,18 @@ Base64/hex helpers, MIME sniffing, and image dimensions are available as module-
     long width = wh.width, height = wh.height;
     ```
   </Tab>
+  <Tab title="Ruby">
+    ```ruby
+    b64 = ChatXdk.bytes_to_base64(raw)
+    raw2 = ChatXdk.base64_to_bytes(b64)
+    hexed = ChatXdk.bytes_to_hex(raw)
+    raw3 = ChatXdk.hex_to_bytes(hexed)
+    mime = ChatXdk.detect_mime_type(file_bytes)
+    dims = ChatXdk.detect_image_dimensions(file_bytes)
+    width = dims&.width || 0
+    height = dims&.height || 0
+    ```
+  </Tab>
 </Tabs>
 
 ---
@@ -931,7 +1076,7 @@ For complete field lists, use language stubs in the [chat-xdk repo](https://gith
 
 ## Errors
 
-Python typically raises **`ValueError`** with a descriptive message (for example an invalid passcode). TypeScript/JavaScript throws **`Error`**. Go returns `(value, error)`. Prefer **`decrypt_events`** for history so one bad event does not abort the batch; inspect the errors collection for partial failures.
+Python typically raises **`ValueError`** (subclasses of `ChatXdkError`) with a descriptive message (for example an invalid passcode). Ruby raises **`ChatXdk::Error`** subclasses (`InvalidInputError`, `InvalidStateError`, `ParseError`, `DecryptionError`, `VerificationError`, `InvalidPinError`, `JuiceboxError`) with `#kind` and `#guesses_remaining`. TypeScript/JavaScript throws **`Error`**. Go returns `(value, error)`. Prefer **`decrypt_events`** for history so one bad event does not abort the batch; inspect the errors collection for partial failures.
 
 Some verification errors are **permanent**. Signatures are immutable and verified by rebuilding the signed payload from the event itself, so an old event that fails with `signature missing or no matching signing key` or an ECDSA mismatch will fail on every future load. No retry, key refresh, or API call can heal it. Treat these as tombstones, not transient errors. Rotating the conversation key starts a clean, verifiable history from that point forward.
 
