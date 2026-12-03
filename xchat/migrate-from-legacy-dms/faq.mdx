@@ -1,0 +1,413 @@
+---
+title: "X Chat migration FAQ"
+sidebarTitle: Partner FAQ
+description: "Answers to the questions partners ask most about moving from legacy Direct Messages to the X Chat API: timeline, sign-in and permissions, keys and PINs, events and endpoints, and common errors."
+keywords: ["X Chat FAQ", "X Chat migration FAQ", "X Chat partner FAQ", "legacy DM migration", "Direct Messages to X Chat", "X Chat PIN", "X Chat keys", "OAuth 1.0a X Chat", "chat-xdk"]
+---
+
+import { FaqSearch } from '/snippets/faq-search.mdx';
+
+{/* FaqSearch builds its topic chips and counts from the .x-faq-topic
+    sections (data-topic, data-label) and .x-faq-item blocks below.
+    To add a question, copy an x-faq-item block into its topic
+    and give it a unique id (that id is the question's shareable link). */}
+
+<div className="x-faq-glance not-prose">
+  <div className="x-faq-glance-tile">
+    <div className="x-faq-glance-label">Legacy DMs end</div>
+    <div className="x-faq-glance-value">Dec 9, 2026</div>
+    <div className="x-faq-glance-caption">Last day to move. Legacy DM endpoints turn off at 00:00 UTC on Dec 10.</div>
+  </div>
+  <div className="x-faq-glance-tile">
+    <div className="x-faq-glance-label">Existing DM history</div>
+    <div className="x-faq-glance-value">Nothing to move</div>
+    <div className="x-faq-glance-caption">Existing conversations are upgraded on X's side.</div>
+  </div>
+</div>
+
+<div className="x-faq-toolbar">
+  <FaqSearch />
+</div>
+
+<section className="x-faq-topic" data-topic="timeline" data-label="Timeline">
+
+## Timeline and history
+
+<p className="x-faq-topic-desc">What's changing, when it happens, and what happens to your existing DM history.</p>
+
+<div className="x-faq-item" id="what-is-changing">
+<div className="x-faq-q">What is changing?</div>
+
+X is replacing legacy Direct Messages with X Chat. Legacy DMs were unencrypted; X Chat messages are end-to-end encrypted so that only participants in the conversation can read them. Apps using legacy DM endpoints need to move to the X Chat API (`/2/chat/*`).
+
+</div>
+
+<div className="x-faq-item" id="when-does-this-happen">
+<div className="x-faq-q">When does this happen?</div>
+
+**December 9, 2026** is the last day to move. Legacy DM endpoints are turned off at **00:00:00 UTC on December 10, 2026**, and from then on the X Chat API is the only API for Direct Messages.
+
+</div>
+
+<div className="x-faq-item" id="what-day-and-time-are-the-legacy-dm-endpoints-turned-off">
+<div className="x-faq-q">What day and time are the legacy DM endpoints turned off?</div>
+
+**December 10, 2026 at 00:00:00 UTC.**
+
+</div>
+
+<div className="x-faq-item" id="what-stops-working-after-december-9-2026">
+<div className="x-faq-q">What stops working after December 9, 2026?</div>
+
+After December 9, X stops accepting new unencrypted DMs — every new DM must be sent encrypted through X Chat. Legacy webhooks also stop sending unencrypted DM events, and new messages arrive as encrypted X Chat events instead.
+
+Retired surfaces: v1.1 `direct_messages/*` and `custom_profiles/*`, v2 `/2/dm_events` and `/2/dm_conversations/*` (including DM media), `media_category=dm_*` uploads, Account Activity DM events (`direct_message_events`, typing, read), and X Activity `dm.*` events. The replacements are `/2/chat/*` and X Activity `chat.received`, `chat.sent`, and `chat.conversation.join`. Your message history is not lost.
+
+</div>
+
+<div className="x-faq-item" id="do-we-need-to-move-or-archive-our-existing-dm-history">
+<div className="x-faq-q">Do we need to move or archive our existing DM history?</div>
+
+**No.** Existing conversations are upgraded on X's side, so there is nothing for you to move or archive. Older unencrypted messages stay in their conversations and remain readable through the X Chat API alongside new encrypted messages. `chat-xdk` handles both kinds, and older unencrypted messages do not require keys.
+
+There is no time limit on how far back you can read — page with `pagination_token` until `has_more` is `false`. A few legacy details do not carry over: edits and deletions of older messages, attachments after the first on an older message, and disappearing messages that already expired. Because `chat-xdk` rejects older unencrypted (unverified) messages by default, opt in with `set_reject_unverified(false)` and label them as unverified in your product.
+
+</div>
+
+<div className="x-faq-item" id="will-there-be-backwards-compatibility-with-dms">
+<div className="x-faq-q">Will there be backwards compatibility with DMs?</div>
+
+**Yes.** You can still read previous unencrypted messages. They are decoded rather than decrypted, so they do not need keys.
+
+</div>
+
+<div className="x-faq-item" id="will-my-customers-notice">
+<div className="x-faq-q">Will my customers notice?</div>
+
+For most customers this is a small change. At most, a customer may need to enter their X Chat PIN once. Accounts that have never set up X Chat do not need an existing PIN, because you can create encryption keys for them through the API (only do this for accounts with no X Chat keys; storing customer keys on your servers requires X's approval).
+
+</div>
+
+<div className="x-faq-item" id="where-is-the-up-to-date-documentation">
+<div className="x-faq-q">Where is the up-to-date documentation?</div>
+
+Use the X Chat docs starting at [docs.x.com/xchat/introduction](/xchat/introduction). They are kept current — do not rely on older PDF guides.
+
+</div>
+
+</section>
+
+<section className="x-faq-topic" data-topic="sign-in" data-label="Sign-in">
+
+## Sign-in and permissions
+
+<p className="x-faq-topic-desc">OAuth versions, app permissions and scopes, and when customers need to reconnect.</p>
+
+<div className="x-faq-item" id="do-i-have-to-switch-to-oauth-2-0-to-use-x-chat">
+<div className="x-faq-q">Do I have to switch to OAuth 2.0 to use X Chat?</div>
+
+**No.** OAuth 1.0a user tokens work with the X Chat endpoints, including welcome messages, surveys, and the endpoints that look up and register a user's public keys. Your app needs the **"Read, Write and Direct Messages"** permission. App-Only Bearer tokens do not work on X Chat endpoints, so use user-context tokens.
+
+OAuth 1.0a itself retires on **January 31, 2027**, so plan your move to OAuth 2.0 before then. The [OAuth 1.0a to OAuth 2.0 token exchange](/fundamentals/authentication/oauth-2-0/oauth-1-0a-token-exchange) moves existing users with DM permission over without asking them to reconnect.
+
+</div>
+
+<div className="x-faq-item" id="what-app-permission-or-scopes-do-i-need">
+<div className="x-faq-q">What app permission or scopes do I need?</div>
+
+- **OAuth 1.0a:** Your app needs **"Read, Write and Direct Messages"** (the legacy DM endpoints already required it).
+- **OAuth 2.0:** The token needs `dm.read` and `dm.write`, plus `tweet.read` and `users.read`. Add `media.write` to download or upload chat media, and `offline.access` for refresh tokens. There are no separate X Chat scopes. If you only read and archive messages, `dm.write` is not needed.
+
+</div>
+
+<div className="x-faq-item" id="if-i-change-my-apps-permission-do-my-customers-have-to-reconnect">
+<div className="x-faq-q">If I change my app's permission, do my customers have to reconnect?</div>
+
+**Yes.** A token keeps the permission it was created with. If you change the app's permission, customers must authorize your app again to get new tokens. If your app already has **"Read, Write and Direct Messages"**, nothing needs to change and existing tokens keep working.
+
+The same applies when exchanging OAuth 1.0a tokens for OAuth 2.0: scopes come from the original token permission. **"Read, Write and Direct Messages"** exchanges to `dm.read`, `dm.write`, and `media.write` (plus `offline.access`) with no consent screen. **"Read and Write"** gets `media.write` only, and **"Read"** gets neither, so those users must re-authorize for X Chat.
+
+</div>
+
+<div className="x-faq-item" id="chat-xdk-examples-use-oauth-2-0-with-pkce-does-chat-xdk-require-that">
+<div className="x-faq-q">Chat XDK examples use OAuth 2.0 with PKCE. Does the Chat XDK require that?</div>
+
+**No.** `chat-xdk` encrypts, decrypts, and signs messages locally and never calls the X API with your token. Your own code makes the HTTP calls, so you can sign them with OAuth 1.0a or OAuth 2.0.
+
+</div>
+
+<div className="x-faq-item" id="does-sign-in-with-x-change">
+<div className="x-faq-q">Does Sign in with X change?</div>
+
+**No.** The move to X Chat only affects DM access. To read or send X Chat for a user, the token needs DM access; if sign-in tokens already have it, nothing changes — otherwise users go through consent once. X Chat also needs the account's encryption keys, which are separate from sign-in.
+
+</div>
+
+</section>
+
+<section className="x-faq-topic" data-topic="keys" data-label="Keys & PINs">
+
+## Keys, PINs, and storage
+
+<p className="x-faq-topic-desc">Encryption keys, PINs, storing keys on your servers, and what happens when a customer leaves.</p>
+
+<div className="x-faq-item" id="what-are-keys-and-what-is-the-pin">
+<div className="x-faq-q">What are keys and what is the PIN?</div>
+
+Each X Chat account has a set of private encryption keys that unlock and sign the account's messages. Anyone who holds them can read that account's messages and send as that account, so treat them like a master password. The PIN is a short code the account owner sets in the X app to recover those keys from X's secure key backup.
+
+</div>
+
+<div className="x-faq-item" id="my-customers-staff-use-our-web-app-but-only-an-admin-knows-the-pin-does-that-work">
+<div className="x-faq-q">My customers' staff use our web app, but only an admin knows the PIN. Does that work?</div>
+
+**Yes, with approved server-side key storage.** Your backend can hold the account's encryption keys, decrypt messages as they come in, and display them to the customer's staff in your web app — staff never need the PIN.
+
+The PIN is used only once, when the admin connects the company's X account. Unlock and export the keys once, save them securely in your KMS/secret manager, and never save the PIN. If the admin later changes their PIN in the X app, the saved keys keep working. They stop working only if the account owner runs **Reset Chat** or resets a forgotten PIN — watch for a change in `public_key_version`, and if it changes, stop sending from that account and ask the admin to reconnect. Key export works in the server and native editions of `chat-xdk`, not in the browser edition.
+
+</div>
+
+<div className="x-faq-item" id="what-if-the-account-has-never-set-a-pin-or-the-admin-doesnt-know-it">
+<div className="x-faq-q">What if the account has never set a PIN, or the admin doesn't know it?</div>
+
+- **Never set up X Chat (`GET /2/users/{id}/public_keys` returns no keys):** You can create a new keypair for the account through the API and save it. Have the admin choose the account's PIN in your connect flow rather than picking one for them, so the business can still use X Chat in the X app later.
+- **Already uses X Chat, but the admin doesn't know the PIN:** Do **not** create new keys — a new keypair replaces the account's identity and breaks X Chat in the X app. The admin must find the PIN or reset it in the X app (resetting makes messages encrypted under the old keys unreadable).
+
+Older unencrypted DMs do not need keys at all.
+
+</div>
+
+<div className="x-faq-item" id="how-do-i-check-whether-an-account-already-has-keys-or-can-receive-encrypted-chats">
+<div className="x-faq-q">How do I check whether an account already has keys or can receive encrypted chats?</div>
+
+Call `GET /2/users/{id}/public_keys` (or batch `GET /2/users/public_keys?ids=...`). If key backup details are returned, the account already uses X Chat — recover the existing keys with the PIN instead of creating new ones.
+
+To check whether you can start an encrypted chat with someone, request `GET /2/users/{id}?user.fields=receives_your_chat` with the sending account's token: `encrypted` means you can, `unencrypted` means the pair cannot be encrypted yet, and `none` means you cannot message them.
+
+</div>
+
+<div className="x-faq-item" id="is-there-a-limit-on-wrong-pin-guesses">
+<div className="x-faq-q">Is there a limit on wrong PIN guesses?</div>
+
+**Yes.** Secure key backup allows only a small number of wrong guesses, and that budget cannot be reset. If it runs out, the backup is deleted and older encrypted messages become unreadable. Ask the account owner to confirm their PIN in the X app first, and stop after one wrong attempt.
+
+Unlock once per account and reuse the result — do not unlock per message or per request. Unlocks have a separate rate limit (about 30 per minute per IP address), independent of X API rate limits.
+
+</div>
+
+<div className="x-faq-item" id="when-a-recipient-changes-their-pin-or-someone-is-added-to-a-group-chat-do-we-need-to-do-anything">
+<div className="x-faq-q">When a recipient changes their PIN or someone is added to a group chat, do we need to do anything?</div>
+
+**No.** The conversation key updates automatically, and you do not need to redo the handshake.
+
+</div>
+
+<div className="x-faq-item" id="do-i-need-xs-approval-to-store-keys-on-my-servers">
+<div className="x-faq-q">Do I need X's approval to store keys on my servers?</div>
+
+**Yes.** Storing customers' keys on your servers requires approval from X. All of the following must be true:
+
+- Your customers are businesses or organizations, not individual consumers.
+- You run a business messaging or automation tool on their behalf.
+- Your customers knowingly give you their key material.
+- Each customer's keys are used only for that customer's own X Chat account.
+- You tell customers, in your product or contract, that keys are separate from sign-in access and that revoking your app's access does not revoke keys they already shared.
+- Your contract with each customer covers how you store and protect keys, who can access them, breach notice, and deleting or returning keys when the relationship ends.
+
+To start the review, send your X account representative a Yes or No for each point above along with a short description of how your product uses X DMs.
+
+</div>
+
+<div className="x-faq-item" id="if-a-customer-revokes-my-apps-access-are-the-keys-revoked-too">
+<div className="x-faq-q">If a customer revokes my app's access, are the keys revoked too?</div>
+
+**No.** Revoking access only stops your app's API tokens; keys a customer already shared keep working. When a customer leaves, delete every copy and backup of their keys and instruct them to revoke your app's access and run **Reset Chat** in the X app. Reset Chat is the only way to invalidate previously shared keys — there is no app-level key revocation today.
+
+</div>
+
+<div className="x-faq-item" id="if-someone-changes-their-keys-do-we-need-to-delete-their-previous-messages">
+<div className="x-faq-q">If someone changes their keys, do we need to delete their previous messages?</div>
+
+X is reviewing this with its policy team and will update this answer.
+
+</div>
+
+<div className="x-faq-item" id="if-we-pause-our-dm-integration-for-a-while-can-we-read-those-messages-later">
+<div className="x-faq-q">If we pause our DM integration for a while, can we read those messages later?</div>
+
+**Yes**, as long as you still have the keys needed to decrypt them and the account has not run Reset Chat or reset a forgotten PIN in the meantime. You can fetch history later while the account is still in the conversation. If you cannot stay subscribed, store the encrypted events (including the conversation key-change events on each page) and decrypt them later.
+
+</div>
+
+<div className="x-faq-item" id="can-we-export-keys-in-the-browser-can-the-pin-stay-off-our-servers">
+<div className="x-faq-q">Can we export keys in the browser? Can the PIN stay off our servers?</div>
+
+The browser edition of `chat-xdk` cannot export keys. Export works in the server and native editions: Node (`@xdevplatform/chat-xdk-server`), Python, Go, .NET, JVM, and Rust. If the PIN must not touch your servers, the business can run a small local tool that unlocks and exports the keys on its own machine and uploads only the exported keys. Without approved key storage, decryption works only in the account owner's own session, so background or scheduled processing is not possible. There is no way to export keys without the PIN.
+
+</div>
+
+<div className="x-faq-item" id="can-we-capture-messages-now-and-decrypt-them-after-the-customer-gives-us-keys">
+<div className="x-faq-q">Can we capture messages now and decrypt them after the customer gives us keys?</div>
+
+**Yes**, as long as the account keeps the same X Chat keys. Store the encrypted events now, including the conversation key-change events on each page, and decrypt them once the customer provides key access. If the owner runs Reset Chat or resets a forgotten PIN before then, messages encrypted under the old keys cannot be decrypted. Capturing alone does not let you reply; replies must be sent encrypted.
+
+</div>
+
+</section>
+
+<section className="x-faq-topic" data-topic="events" data-label="Events & SDKs">
+
+## Events, endpoints, and SDKs
+
+<p className="x-faq-topic-desc">Replacement events and endpoints, media, rate limits, and Chat XDK languages.</p>
+
+<div className="x-faq-item" id="which-events-replace-the-old-dm-events">
+<div className="x-faq-q">Which events replace the old DM events?</div>
+
+Subscribe to `chat.received` for inbound messages, `chat.sent` for outbound messages, and `chat.conversation.join` for when an account joins a conversation (plus group membership/admin/settings events as needed). Message text arrives encrypted and is decrypted with `chat-xdk`.
+
+Existing DM subscriptions do not carry chat events, so create new subscriptions via `POST /2/activity/subscriptions` for each account (you can point them at your existing `webhook_id`). If you use the Account Activity API, X Chat events can be enabled there instead (see the next question). While unencrypted conversations still exist, their messages arrive as `dm.received`, so subscribe to both during cutover and deduplicate.
+
+</div>
+
+<div className="x-faq-item" id="can-we-use-the-account-activity-api-with-x-chat">
+<div className="x-faq-q">Can we use the Account Activity API (AAA) with X Chat?</div>
+
+**Yes.** Contact [X Developer Platform support](/support) and X can enable X Chat events in the Account Activity API for your app.
+
+</div>
+
+<div className="x-faq-item" id="can-i-create-webhook-subscriptions-with-oauth-1-0a">
+<div className="x-faq-q">Can I create webhook subscriptions with OAuth 1.0a?</div>
+
+**Yes.** `POST /2/activity/subscriptions` accepts OAuth 1.0a user tokens for chat events if the app has the **"Read, Write and Direct Messages"** permission (without it, `chat.*` and `dm.*` subscriptions return `403 oauth1-permissions`). With OAuth 2.0, the token needs the `dm.read` scope.
+
+</div>
+
+<div className="x-faq-item" id="the-chat-events-dont-include-the-senders-name-or-profile-how-do-i-get-them">
+<div className="x-faq-q">The chat events don't include the sender's name or profile. How do I get them?</div>
+
+Chat events currently include user IDs only, not names or profiles — each event has the sender's user ID and the conversation ID. Look up profile details with `GET /2/users?ids=...`, or use `GET /2/chat/conversations` / `GET /2/chat/conversations/{id}` with `expansions=participant_ids` and `user.fields`, and cache profiles by user ID. Profile details for the sender and subscribed user are being added to chat events in an `includes.users` block, matching other X Activity API events.
+
+</div>
+
+<div className="x-faq-item" id="our-bot-only-replies-to-messages-do-we-need-to-do-anything-to-start-conversations">
+<div className="x-faq-q">Our bot only replies to messages. Do we need to do anything to start conversations?</div>
+
+If you only reply to messages people send you, send your replies encrypted with `chat-xdk` — nothing else is required. To start a new 1:1 conversation yourself, set up the conversation key first with `POST /2/chat/conversations/{recipient_id}/keys`, then send.
+
+</div>
+
+<div className="x-faq-item" id="is-there-a-full-map-from-the-old-dm-endpoints-to-the-new-ones">
+<div className="x-faq-q">Is there a full map from the old DM endpoints to the new ones?</div>
+
+**Yes.** See [Endpoint mapping](/xchat/migrate-from-legacy-dms#3-endpoint-mapping) in the migration guide.
+
+</div>
+
+<div className="x-faq-item" id="is-there-a-replacement-for-custom-profiles-listing-all-dm-events-at-once-or-looking-up-one-event-by-id">
+<div className="x-faq-q">Is there a replacement for custom profiles, listing all DM events at once, or looking up one event by ID?</div>
+
+**No.** X Chat has none of these. Use `chat.received` and `chat.sent` as your live feed. To catch up, list conversations changed since your last sync (`GET /2/chat/conversations?start_time=...`) and read events only for those conversations — polling every conversation on a timer exhausts per-user event limits quickly. To look up a single event later, persist events as they arrive.
+
+</div>
+
+<div className="x-faq-item" id="what-about-attachments-welcome-messages-and-surveys">
+<div className="x-faq-q">What about attachments, welcome messages, and surveys?</div>
+
+X Chat has its own encrypted media upload and download endpoints (see [Media](/xchat/media)). Chat media downloads are encrypted and must be decrypted with `chat-xdk`; with OAuth 2.0, downloads require the `media.write` scope. Legacy DM media IDs do not work on X Chat media endpoints and return `404`.
+
+Welcome messages and surveys also have X Chat versions in the API. They accept OAuth 2.0 and OAuth 1.0a user tokens; with OAuth 1.0a, your app needs the **"Read, Write and Direct Messages"** permission.
+
+</div>
+
+<div className="x-faq-item" id="what-are-the-x-chat-rate-limits">
+<div className="x-faq-q">What are the X Chat rate limits?</div>
+
+Limits are set per access package, per user and per app, in 15-minute and 24-hour windows. `GET /2/chat/message_requests` is limited to 75 requests per 15 minutes, and registering public keys has a low daily limit. Responses include `x-rate-limit-*` headers, and `429` responses include `retry-after`. Contact your X account representative for your package's specific numbers.
+
+</div>
+
+<div className="x-faq-item" id="which-languages-does-chat-xdk-support">
+<div className="x-faq-q">Which languages does the Chat XDK support?</div>
+
+Python, JavaScript/TypeScript (browser, plus `@xdevplatform/chat-xdk-server` for Node), Go, Rust, .NET 8+, and JVM (JDK 8 or later). There is no Ruby or PHP binding — run encryption in a small service in a supported language and call it from your app. Go ships prebuilt libraries for macOS and Linux `amd64` only; on Linux `ARM64`, use the Python or Node server package. Do not write your own encryption.
+
+</div>
+
+</section>
+
+<section className="x-faq-topic" data-topic="troubleshooting" data-label="Troubleshooting">
+
+## Troubleshooting
+
+<p className="x-faq-topic-desc">What common X Chat errors mean, and how to fix them.</p>
+
+<div className="x-faq-item" id="can-i-send-plain-text-through-the-x-chat-api">
+<div className="x-faq-q">Can I send plain text through the X Chat API?</div>
+
+**No.** Send all messages encrypted with `chat-xdk`. Plaintext messages are refused with HTTP `403 unencrypted-send-not-allowed`. HTTP `400 encryption-required` means the chat can be encrypted: set up conversation keys if none exist, then send encrypted.
+
+</div>
+
+<div className="x-faq-item" id="what-do-xchat-setup-required-and-recipient-xchat-setup-required-mean">
+<div className="x-faq-q">What do the xchat-setup-required and recipient-xchat-setup-required errors mean?</div>
+
+HTTP `400 xchat-setup-required` means the sending account has no X Chat keys yet. HTTP `400 recipient-xchat-setup-required` means the recipient has no X Chat keys, so nothing can be sent to them (and nothing is sent unencrypted instead). Check recipients first with `GET /2/users/public_keys?ids=...` and try again after they set up X Chat.
+
+</div>
+
+<div className="x-faq-item" id="why-does-key-setup-post-2-chat-conversations-id-keys-return-403">
+<div className="x-faq-q">Why does conversation key setup return 403?</div>
+
+You can start an encrypted 1:1 only when both accounts have X Chat keys **and** the recipient follows you, you have messaged each other before, or they accepted a message request from you. Being verified, or the recipient allowing messages from everyone, does not change this.
+
+The same `403` also appears while either account still has an active legacy DM connection through an app on the legacy DM allowlist (see [Testing before cutover](/xchat/migrate-from-legacy-dms#testing-before-cutover)). Treat this `403` as permanent for that pair and do not retry it in a loop.
+
+</div>
+
+<div className="x-faq-item" id="what-do-message-request-not-supported-and-recipient-not-messageable-mean">
+<div className="x-faq-q">What do the message-request-not-supported and recipient-not-messageable errors mean?</div>
+
+HTTP `403 message-request-not-supported` means the recipient does not follow you and has not accepted your messages, so you cannot start a chat with them. HTTP `403 recipient-not-messageable` is permanent: their settings or a block prevent messaging. HTTP `503 chat-permissions-unavailable` is temporary, so retry with backoff.
+
+Message requests you receive are listed at `GET /2/chat/message_requests`. Replying does not accept a request — call `POST /2/chat/message_requests/{id}/accept`.
+
+</div>
+
+<div className="x-faq-item" id="we-have-several-services-sending-from-the-same-brand-account-can-we-move-them-one-at-a-time">
+<div className="x-faq-q">We have several services sending from the same brand account. Can we move them one at a time?</div>
+
+**Move them together.** While any of your services still uses legacy DMs for an account, new 1:1 chats for that account stay unencrypted and key setup can fail with `403`. Stop all legacy DM calls and subscriptions for that account when you switch.
+
+</div>
+
+<div className="x-faq-item" id="some-dms-no-longer-show-up-in-the-legacy-endpoints-why">
+<div className="x-faq-q">Some DMs no longer show up in the legacy endpoints. Why?</div>
+
+Once a conversation is encrypted, its new messages are only available through the X Chat API and `chat.*` events. Legacy DM endpoints and webhooks only carry unencrypted messages.
+
+</div>
+
+<div className="x-faq-item" id="what-other-errors-might-i-see">
+<div className="x-faq-q">What other errors might I see?</div>
+
+- `400 INVALID_IDENTITY_KEY_PAIR` on key setup: A participant's key version changed. Fetch their public keys again, rebuild, and retry once.
+- `400 ContentsTooLarge` on send: Encrypted messages are capped at 20 KB (about 11,000 bytes of text), so split long messages.
+- `404` on chat media: The attachment is gone or the ID is a legacy DM media ID — do not retry.
+- `429` on conversation events: You are polling every conversation. Use webhooks/stream and read only the conversations that changed.
+- `429` responses include `retry-after`: Wait that long before retrying.
+
+</div>
+
+</section>
+
+<div className="x-faq-help not-prose">
+  <div className="x-faq-help-title">Still have questions?</div>
+  <p className="x-faq-help-text">Contact your X account representative if you have migration blockers or need engineering help with your timeline.</p>
+  <div className="x-faq-help-actions">
+    <a className="x-btn" href="/xchat/migrate-from-legacy-dms">Migration guide</a>
+    <a className="x-btn-outline" href="/xchat/migrate-from-legacy-dms#common-migration-errors">Error reference</a>
+    <a className="x-btn-outline" href="/xchat/troubleshooting">Fix common X Chat problems</a>
+  </div>
+</div>
