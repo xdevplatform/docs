@@ -659,9 +659,9 @@ Verification is mandatory by default: omitting signing keys never skips it. With
 
 ## Encrypt and send helpers
 
-**`encrypt_message(conversation_id, text)`** builds the signed ciphertext for a text message; optional `entities`, `attachments` (via `media_hash_key`), `quick_reply`, `should_notify`, and `ttl_msec`. Encrypted message payloads are capped at **20 KB** (~11,000 UTF-8 plaintext bytes). The sender identity resolves from the session (`set_identity`) and the conversation key from the opt-in key cache (`set_cache_keys`), or pass `sender_id` / `signing_key_version` and `conversation_key` + `conversation_key_version` explicitly. The SDK generates the **`message_id`** (a UUID embedded in the signed event) and returns it on the payload. Never mint your own; reuse the same payload on retries so an id is never minted twice. Map the payload into the send-message body: `message_id` → **`message_id`**, `encrypted_content` → **`encoded_message_create_event`**, `encoded_event_signature` → **`encoded_message_event_signature`**.
+**`encrypt_message(conversation_id, text)`** builds the signed ciphertext for a text message; optional `entities`, `attachments` (via `media_hash_key`), `quick_reply`, `ctas`, `should_notify`, and `ttl_msec`. Encrypted message payloads are capped at **20 KB** (~11,000 UTF-8 plaintext bytes). The sender identity resolves from the session (`set_identity`) and the conversation key from the opt-in key cache (`set_cache_keys`), or pass `sender_id` / `signing_key_version` and `conversation_key` + `conversation_key_version` explicitly. The SDK generates the **`message_id`** (a UUID embedded in the signed event) and returns it on the payload. Never mint your own; reuse the same payload on retries so an id is never minted twice. Map the payload into the send-message body: `message_id` → **`message_id`**, `encrypted_content` → **`encoded_message_create_event`**, `encoded_event_signature` → **`encoded_message_event_signature`**.
 
-**Quick replies and clickable URLs.** Pass `quick_reply` on `encrypt_message` or `encrypt_reply` (supported across all bindings since v0.5.1) with either a `request` (`options: { id, options: [{ id, label, metadata, description }] }`) to present selectable choices, or a `response` (`options: { request_id, metadata, selected_option_id }`) when answering one; user selections arrive in decrypted `content.quick_reply` (`quickReply` in JS). The SDK does **not** auto-extract URLs or mentions from `text`: to make links clickable in X Chat clients, pass explicit `entities` (`"url"`, `"mention"`, etc.) with **UTF-8 byte offsets** (`start` inclusive, `end` exclusive — `EntityDescriptor` in Rust/.NET/JVM/Ruby, `[start, end, type]` tuples in Python/JS/Go).
+**Quick replies, CTA buttons, and clickable URLs.** Pass `quick_reply` on `encrypt_message` or `encrypt_reply` (supported across all bindings since v0.5.1) with either a `request` (`options: { id, options: [{ id, label, metadata, description }] }`) to present selectable choices, or a `response` (`options: { request_id, metadata, selected_option_id }`) when answering one; user selections arrive in decrypted `content.quick_reply` (`quickReply` in JS). Pass `ctas` on `encrypt_message` or `encrypt_reply` (supported across all bindings since v0.7.13) to attach web-URL call-to-action buttons (`CallToAction` entries with non-empty `label` and `url`); decrypted messages return the same shape in `content.ctas`, and entries with missing, empty, or whitespace-only `label` or `url` fail with `InvalidInput`. The SDK does **not** auto-extract URLs or mentions from `text`: to make links clickable in X Chat clients, pass explicit `entities` (`"url"`, `"mention"`, etc.) with **UTF-8 byte offsets** (`start` inclusive, `end` exclusive — `EntityDescriptor` in Rust/.NET/JVM/Ruby, `[start, end, type]` tuples in Python/JS/Go).
 
 **Replies are event-based.** `encrypt_reply(conversation_id, text, reply_to_event)` takes the base64 raw event being replied to. The SDK derives the quoted preview (sequence id, sender, text, entities, attachments) from it and embeds the signed original in the outgoing message so recipients can validate the quote. Pass `reply_to_ckces` (the raw key-change events) when the original was encrypted under an older key version than the reply. When the original was **edited**, pass the raw edit event as `reply_to_edit_event`: the preview then quotes what the message says now (its text and entities come from the edit), and the edit travels alongside the original for the receiver to check. The explicit `reply_to_*` fields remain as overrides for callers that no longer hold the raw event.
 
@@ -678,7 +678,7 @@ The conversation id passed to `encrypt_message` / `encrypt_reply` can be any for
     ```python
     payload = chat.encrypt_message(
         conversation_id, "Hello",
-        # Optional keyword args: entities, attachments, quick_reply, should_notify, ttl_msec
+        # Optional keyword args: entities, attachments, quick_reply, ctas, should_notify, ttl_msec
     )
     body = {
         "message_id": payload.message_id,
@@ -704,7 +704,7 @@ The conversation id passed to `encrypt_message` / `encrypt_reply` can be any for
     const payload = chat.encryptMessage({
       conversationId,
       text: 'Hello',
-      // Optional: entities, attachments, quickReply, shouldNotify, ttlMsec
+      // Optional: entities, attachments, quickReply, ctas, shouldNotify, ttlMsec
     });
     const body = {
       message_id: payload.messageId,
