@@ -28,6 +28,7 @@ Access **Chat** endpoints via `client.chat()` (`ChatClient`).
 | [`enableGroupInvite`](#enablegroupinvite) | `POST /2/chat/conversations/{id}/invite` | Standard | Enable a Chat Group Invite Link |
 | [`getConversation`](#getconversation) | `GET /2/chat/conversations/{id}` | Standard | Get Chat Conversation |
 | [`getConversationEvents`](#getconversationevents) | `GET /2/chat/conversations/{id}/events` | Paginated | Get Chat Conversation Events |
+| [`getConversationKeys`](#getconversationkeys) | `GET /2/chat/conversations/{id}/keys` | Standard | Get Chat Conversation Keys |
 | [`getConversationPinnedMessages`](#getconversationpinnedmessages) | `GET /2/chat/conversations/{id}/pinned_messages` | Paginated | Get Chat Conversation Pinned Messages |
 | [`getConversations`](#getconversations) | `GET /2/chat/conversations` | Paginated | Get Chat Conversations |
 | [`getGroupAdminRequests`](#getgroupadminrequests) | `GET /2/chat/conversations/{id}/admin_requests` | Paginated | Get Pending Admin Requests for a Chat Group Conversation |
@@ -719,6 +720,47 @@ for (var page : client.chat().getConversationEventsPages("1895000000000000000"))
 </Expandable>
 
 **Returns:** `Schemas.GetChatConversationEventsResponse` (use `getConversationEventsPages(...)` for automatic `Paginator<...>` iteration)
+
+---
+
+## `getConversationKeys`
+
+<Badge color="blue">GET</Badge> `/2/chat/conversations/{id}/keys`
+
+**Get Chat Conversation Keys**
+
+Retrieves conversation encryption keys for a Chat conversation without fetching message history. Each item in `data` is a `ChatConversationKey` with `key_version`, `conversation_id`, and `encoded_event` (a Base64-encoded Thrift `MessageEvent` wrapping a `ConversationKeyChangeEvent` that the Chat XDK decodes and decrypts client-side). Every key field is returned by default, so `chat_conversation_key.fields` can be left out. Omit `key_versions` to fetch the latest conversation key; pass up to 20 comma-separated `key_versions` to fetch specific versions. Missing or unauthorized conversations stay HTTP 200 and return a `resource-not-found` or `not-authorized-for-resource` entry in `errors`, and missing `key_versions` are reported per version in `errors` alongside any found keys in `data`. For 1:1 conversations, provide the recipient's user ID or both user IDs joined by a hyphen; for groups, provide the `g`-prefixed group ID.
+
+```java
+import com.x.xdk.XClient;
+
+XClient client = XClient.builder()
+    .accessToken(System.getenv("X_ACCESS_TOKEN"))
+    .build();
+
+var response = client.chat().getConversationKeys("1895000000000000000");
+System.out.println(response);
+```
+
+### Parameters
+
+<ResponseField name="id" type="String" required>
+  The ID of the conversation: a group ID starting with `g`, the other user's ID for a 1:1 conversation, or both user IDs of a 1:1 conversation joined by a hyphen.
+</ResponseField>
+
+<Expandable title="Optional parameters (ChatClient.GetConversationKeysOptions — 2)">
+
+<ResponseField name="options.keyVersions" type="List<String>">
+  Comma-separated positive integer conversation key versions to fetch (1-20). Omit to fetch the latest conversation key.
+</ResponseField>
+
+<ResponseField name="options.chatConversationKeyFields" type="List<String>">
+  A comma separated list of ChatConversationKey fields to display.
+</ResponseField>
+
+</Expandable>
+
+**Returns:** `Schemas.GetChatConversationKeysResponse`
 
 ---
 
@@ -1480,7 +1522,7 @@ System.out.println(response);
 
 **Send Chat Message**
 
-Sends a message or reaction to a Chat conversation, which you can find with `participant_query` on Get Chat Conversations. Send it end-to-end encrypted by default: `encoded_message_create_event`, built with the Chat XDK. Plaintext `content` is only a fallback for a 1:1 chat that X Chat can't encrypt: use it only when the recipient's `receives_your_chat` user field (`user.fields=receives_your_chat`) is `unencrypted`. When `content` is refused, nothing is sent and the problem's `detail` says why; HTTP 400 https://api.x.com/2/problems/encryption-required means the chat can be encrypted or is a group, so send it encrypted instead. A recipient you can't message (closed inbox, system account, or a block) returns HTTP 403 https://api.x.com/2/problems/recipient-not-messageable.
+Sends a message or reaction to a Chat conversation, which you can find with `participant_query` on Get Chat Conversations. Send it end-to-end encrypted by default: `encoded_message_create_event`, built with the Chat XDK. Plaintext `content` is only a fallback for a 1:1 chat that X Chat can't encrypt: use it only when the recipient's `receives_your_chat` user field (`user.fields=receives_your_chat`) is `unencrypted`. When `content` is refused, nothing is sent and the problem's `detail` says why; HTTP 400 https://api.x.com/2/problems/encryption-required means the chat can be encrypted or is a group, so send it encrypted instead. A recipient you can't message (closed inbox, system account, or a block) returns HTTP 403 https://api.x.com/2/problems/recipient-not-messageable. On an encrypted send, HTTP 400 https://api.x.com/2/problems/conversation-key-out-of-date means the conversation key was rotated (re-fetch via Get Chat Conversation Keys and re-encrypt) and HTTP 400 https://api.x.com/2/problems/recipient-key-changed means a participant registered a newer public key (re-fetch public keys and re-initialize or rotate conversation keys).
 
 ```java
 import com.x.xdk.Schemas;
