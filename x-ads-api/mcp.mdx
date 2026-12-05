@@ -160,7 +160,33 @@ Make sure your X user has access to at least one ads account at [ads.x.com](http
           -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
         ```
 
-        Need a token? See [Mint a user access token manually](#authentication-details) below.
+        <Accordion title="Mint and refresh a user access token manually">
+          1. Open this URL in a browser logged into the X account that has access to your ads account (replace `YOUR_CLIENT_ID`; omit `ads.write` for read-only or add `%20media.write` for image uploads):
+
+          ```text
+          https://x.com/i/oauth2/authorize?response_type=code&client_id=YOUR_CLIENT_ID&redirect_uri=http%3A%2F%2Flocalhost%3A8080%2Fcallback&scope=ads.read%20ads.write%20offline.access&state=adsmcp&code_challenge=challenge&code_challenge_method=plain
+          ```
+
+          2. Click **Authorize**. Copy the `code=` query parameter from the `localhost:8080/callback` URL and exchange it within ~30 seconds:
+
+          ```bash
+          curl -s -X POST https://api.x.com/2/oauth2/token \
+            -d 'client_id=YOUR_CLIENT_ID' \
+            -d 'grant_type=authorization_code' \
+            -d 'code=PASTE_CODE_HERE' \
+            -d 'redirect_uri=http://localhost:8080/callback' \
+            -d 'code_verifier=challenge'
+          ```
+
+          3. Save the `access_token` (~2 hour lifetime) and `refresh_token`. Refresh tokens rotate on every use, so always store the newest one:
+
+          ```bash
+          curl -s -X POST https://api.x.com/2/oauth2/token \
+            -d 'client_id=YOUR_CLIENT_ID' \
+            -d 'grant_type=refresh_token' \
+            -d 'refresh_token=YOUR_REFRESH_TOKEN'
+          ```
+        </Accordion>
       </Tab>
     </Tabs>
   </Step>
@@ -218,67 +244,6 @@ The server exposes **79 tools** covering campaign setup, analytics, audiences, c
 | Conversion Tracking (Web) | `list_web_event_tags`, `get_web_event_tag`, `create_web_event_tag`, `update_web_event_tag`, `delete_web_event_tag` |
 | App Events, Tracking & Lists | `list_app_event_tags`, `get_app_event_tag`, `create_app_event_tag`, `delete_app_event_tag`, `list_tracking_tags`, `get_tracking_tag`, `create_tracking_tag`, `update_tracking_tag`, `delete_tracking_tag`, `list_app_lists`, `get_app_list`, `create_app_list`, `delete_app_list` |
 | Feedback | `submit_mcp_feedback` |
-
----
-
-## Key concepts and behavior
-
-* **Draft-by-default safety:** `create_campaign` and `create_line_item` always create entities with `entity_status=DRAFT`. Pass `with_draft=true` to `list_campaigns` or `list_line_items` to view drafts. Keeping entities in `DRAFT` lets you edit fields like `funding_instrument_id`, `placements`, `pay_by`, and `start_time` before launch. Nothing serves or spends until `activate_campaign` and `activate_line_item` are called.
-* **Pausing vs. activating:** Pause a campaign or line item with `update_campaign` / `update_line_item` (`entity_status=PAUSED`, which permanently leaves `DRAFT`). To pause or remove a single ad, call `delete_promoted_post`; calling `promote_post` again with the same line item and post resumes it.
-* **Budgets, schedules, and micros:** In Ads API v12, budgets (`daily_budget_amount_local_micro`, `total_budget_amount_local_micro`), schedules (`start_time`, `end_time`), placements (`list_line_item_placements`), and pacing (`standard_delivery`) live on **line items**, not campaigns. Currency values are in **micros** of the account currency (`50000000` = `50.00`).
-* **Analytics windows and segmentation:** `get_account_stats` covers up to **7 days per call** (agents split longer date ranges into 7-day requests) and supports `segmentation_type` breakdowns (`AGE`, `GENDER`, `PLATFORMS`, `LOCATIONS`, `METROS`, `REGIONS`, `CONVERSION_TAGS`).
-* **Image and video creatives:** Images (JPG, PNG, GIF, or WEBP up to 5 MB) can be uploaded with `media_upload` (or interactively in chat clients with `open_media_upload_box`), registered via `create_media_library_item`, and attached to `create_ad_post` using `media_keys`. Upload videos in X Ads Manager, then find them with `list_media_library`.
-* **Batch targeting:** `batch_targeting_criteria` atomically creates or deletes up to 500 targeting criteria in a single request, useful for keyword, interest, or location lists.
-* **In-agent feedback:** Agents can report missing tools, unexpected errors, or workflow gaps directly with `submit_mcp_feedback`.
-
----
-
-## Authentication details
-
-### OAuth discovery metadata
-
-Unauthenticated requests to `POST https://ads-api.x.com/mcp` return `401 Unauthorized` with:
-
-```http
-WWW-Authenticate: Bearer resource_metadata="https://ads-api.x.com/.well-known/oauth-protected-resource"
-```
-
-Clients follow standard MCP OAuth discovery from there:
-
-1. **Protected Resource Metadata:** `https://ads-api.x.com/.well-known/oauth-protected-resource` (and `/mcp` path variant) advertises `authorization_servers: ["https://api.x.com"]`, `bearer_methods_supported: ["header"]`, and `scopes_supported: ["ads.read", "ads.write", "media.write", "offline.access"]`.
-2. **Authorization Server Metadata:** `https://api.x.com/.well-known/oauth-authorization-server` advertises `authorization_endpoint` (`https://x.com/i/oauth2/authorize`), `token_endpoint` (`https://api.x.com/2/oauth2/token`), PKCE (`S256`), `authorization_code` / `refresh_token` grants, and token endpoint auth methods `none` and `client_secret_basic`.
-
-There is **no Dynamic Client Registration** (`registration_endpoint` is not advertised), so tools that require auto-registration (such as `mcp-remote`) cannot register automatically. Configure a pre-registered X app Client ID or a static Bearer token instead.
-
-<Accordion title="Mint and refresh a user access token manually">
-  Skip this if you use Grok Build, Grok, or Claude's built-in OAuth flow. Those clients mint and refresh tokens automatically.
-
-  1. Open this URL in a browser logged into the X account that has access to your ads account (replace `YOUR_CLIENT_ID`; omit `ads.write` for read-only or add `%20media.write` for image uploads):
-
-  ```text
-  https://x.com/i/oauth2/authorize?response_type=code&client_id=YOUR_CLIENT_ID&redirect_uri=http%3A%2F%2Flocalhost%3A8080%2Fcallback&scope=ads.read%20ads.write%20offline.access&state=adsmcp&code_challenge=challenge&code_challenge_method=plain
-  ```
-
-  2. Click **Authorize**. Copy the `code=` query parameter from the `localhost:8080/callback` URL and exchange it within ~30 seconds:
-
-  ```bash
-  curl -s -X POST https://api.x.com/2/oauth2/token \
-    -d 'client_id=YOUR_CLIENT_ID' \
-    -d 'grant_type=authorization_code' \
-    -d 'code=PASTE_CODE_HERE' \
-    -d 'redirect_uri=http://localhost:8080/callback' \
-    -d 'code_verifier=challenge'
-  ```
-
-  3. Save the `access_token` (~2 hour lifetime) and `refresh_token`. Refresh tokens rotate on every use, so always store the newest one:
-
-  ```bash
-  curl -s -X POST https://api.x.com/2/oauth2/token \
-    -d 'client_id=YOUR_CLIENT_ID' \
-    -d 'grant_type=refresh_token' \
-    -d 'refresh_token=YOUR_REFRESH_TOKEN'
-  ```
-</Accordion>
 
 ---
 
