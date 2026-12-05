@@ -1,199 +1,293 @@
 ---
 title: X Ads MCP
 sidebarTitle: Overview
-description: Connect Grok, Claude Code, and other AI tools to the official X Ads MCP.
-keywords: ["XMCP", "MCP", "Model Context Protocol", "docs MCP", "AI agent", "AI tools", "Grok", "Cursor", "xurl", "OpenAPI", "MCP server", "Ads API", "X Ads API", "Ads MCP"]
+description: Connect Grok Build, Grok, Claude, and other AI tools to the official X Ads MCP.
+keywords: ["XMCP", "MCP", "Model Context Protocol", "AI agent", "AI tools", "Grok", "Grok Build", "Claude", "MCP server", "Ads API", "X Ads API", "Ads MCP"]
 ---
 
-## Overview
+The **X Ads MCP** is a hosted remote [Model Context Protocol](https://modelcontextprotocol.io) server at `https://ads-api.x.com/mcp` that connects MCP-capable AI clients directly to the X Ads API. Agents can inspect accounts, pull performance stats, create campaigns and creatives, manage audiences, and set up conversion tracking using natural language without custom API client code.
 
-Ads MCP is a remote MCP (Model Context Protocol) server built into X's API gateway at `https://ads-api.x.com/mcp`. MCP is the open standard for connecting LLM agents to tools, so any MCP-capable client — Grok, Claude Code, or a custom agent built on the MCP SDKs — can connect and immediately use 74 X Ads tools with zero custom Ads API integration. The agent reads campaign data, runs analytics, and creates and manages campaigns through natural language; the MCP client handles all of the API plumbing.
+* **Endpoint:** `https://ads-api.x.com/mcp` (Streamable HTTP; JSON-RPC over `POST`)
+* **Read-only endpoint:** `https://ads-api.x.com/mcp?read_only=true`
+* **Authentication:** OAuth 2.0 user context (PKCE `S256`, standard MCP OAuth discovery)
+* **Safety:** Scoped to the ads accounts your X user can access; new campaigns and line items are always created in **`DRAFT`** and never spend until explicitly activated.
 
-Authentication is the user's own OAuth2 token, so an agent only ever sees the ads accounts that user can access. Writes are safe by default: campaigns and line items are always created **PAUSED**, and nothing spends money until it is explicitly activated.
+<Tip>
+**Using Grok Build?** Skip app registration: install the built-in **X Ads** plugin from **Grok Build Settings → Plugins** (or run `/add-plugin x-ads` in chat) and sign in with your X account.
+</Tip>
 
-Why MCP is useful:
+---
 
-* **Zero integration cost** — no bespoke Ads API client code; point any MCP client at one URL and the tools are discovered automatically.
-* **Natural-language campaign management** — the model chains tools itself (accounts → funding instruments → campaign → line item → targeting) from a single plain-English request.
-* **Instant analytics** — pull performance stats and reach estimates conversationally, without writing queries or scripts.
-* **Scoped and safe** — the user's own token bounds what the agent can see, and every write starts paused.
-* **Full conversion tracking** — create and manage website pixels (web event tags) conversationally, then set one as a line item's `primary_web_event_tag`: Sales / website-conversion campaigns work end to end, from pixel creation to conversion reporting.
-* **Audiences and creatives** — build custom audiences and do-not-reach lists, estimate audience size before spending, and manage the full creative stack: cards, the media library, account media, and media creatives.
-* **App campaigns and precise reads** — app event tags, tracking tags, and app lists cover mobile-app campaign setup, and single-entity reads (`get_line_item`, `get_card`, `get_custom_audience`, …) let the agent fetch exactly the object it needs.
+## Quickstart
 
-## Server Capabilities
+Make sure your X user has access to at least one ads account at [ads.x.com](https://ads.x.com). The server only sees accounts you have permission to access.
+
+<Steps>
+  <Step title="Register an X app">
+    X Ads MCP does not support OAuth Dynamic Client Registration, so clients outside built-in plugins need your own OAuth 2.0 Client ID.
+
+    In the [X Developer Console](https://console.x.com), create or reuse an app:
+
+    1. **Project Access:** Click **Manage** and attach the app to an **Ads Project**. Apps not enrolled in an Ads Project receive `403`.
+    2. **User authentication settings:**
+       * **App permissions:** Read and write
+       * **Type of app:** **Native App** (public client, PKCE, recommended). Confidential apps also work with clients that use `client_secret_basic` (such as Grok Build), never `client_secret_post`.
+       * **Website URL:** `https://x.com` (or your own site URL)
+       * **Callback URI:** Register the redirect URL for your client:
+
+    | Client | Callback URI |
+    | :---- | :---- |
+    | Grok Build (Desktop) | `http://localhost:8787/callback` |
+    | Grok Build (Web / Cloud Agents) | `https://www.cursor.com/agents/mcp/oauth/callback` |
+    | Grok Build (CLI) | `http://127.0.0.1:8080/callback` (must be `127.0.0.1`, not `localhost`) |
+    | Grok (web) | `https://grok.com/connectors-oauth-exchange-code/` |
+    | Claude Code | `http://localhost:8080/callback` |
+    | Claude.ai (web) | `https://claude.ai/api/mcp/auth_callback` |
+    | Manual OAuth / custom client | `http://localhost:8080/callback` |
+
+    3. **Keys and tokens:** Copy the **OAuth 2.0 Client ID** (the long string, not the numeric App ID). Native apps have no client secret.
+
+    <Note>
+    X keeps one active OAuth grant per `(app, user)`. Signing in from a second client with the same X app revokes the first client's tokens. Use one X app per client if you run multiple clients simultaneously.
+    </Note>
+  </Step>
+
+  <Step title="Connect your client">
+    <Tabs>
+      <Tab title="Grok Build">
+        **Built-in plugin (fastest):** Open **Grok Build Settings → Plugins**, search for **X Ads**, click **Install**, and complete X OAuth sign-in (or run `/add-plugin x-ads` in chat).
+
+        **Your own X app:** Add to `~/.cursor/mcp.json` (global) or `.cursor/mcp.json` (project):
+
+        ```json
+        {
+          "mcpServers": {
+            "x-ads": {
+              "url": "https://ads-api.x.com/mcp",
+              "auth": {
+                "CLIENT_ID": "YOUR_OAUTH2_CLIENT_ID",
+                "scopes": ["ads.read", "ads.write", "offline.access"]
+              }
+            }
+          }
+        }
+        ```
+
+        Add `"media.write"` to `scopes` if the agent will upload images or manage media library items, or remove `"ads.write"` for read-only access. Then open **Grok Build Settings → MCP** and sign in.
+      </Tab>
+
+      <Tab title="Grok Build (CLI)">
+        Add to `~/.grok/config.toml` (keys under `.oauth` must be camelCase):
+
+        ```toml
+        [mcp_servers.ads-mcp]
+        url = "https://ads-api.x.com/mcp"
+
+        [mcp_servers.ads-mcp.oauth]
+        clientId = "YOUR_OAUTH2_CLIENT_ID"
+        callbackPort = 8080
+        scopes = ["ads.read", "ads.write", "offline.access"] # optional: "media.write"
+        ```
+
+        Run `grok` → `/mcps` → select `ads-mcp` → press `i` → complete browser consent. Tokens refresh automatically via PKCE `S256`.
+
+        If you use a confidential app instead of a Native App, add `clientSecretEnvVar = "ADS_MCP_CLIENT_SECRET"` and export that variable in the same shell (never point it at an unset or empty variable).
+      </Tab>
+
+      <Tab title="Grok (web)">
+        1. Open [grok.com/connectors](https://grok.com/connectors) → **New Connector** → **Custom**.
+        2. Set **Server URL** to `https://ads-api.x.com/mcp`.
+        3. Enter your **OAuth 2.0 Client ID** and leave **Client Secret** blank.
+        4. Set **Token Auth Method** to `none` (PKCE only) and keep the auto-discovered endpoints as-is.
+        5. Keep the scopes you need (`ads.read`, `ads.write`, `offline.access`, and optionally `media.write`; drop `ads.write` and `media.write` for read-only).
+        6. Click **Connect** and approve access on X.
+      </Tab>
+
+      <Tab title="Claude Code">
+        Requires a **Native App** (public client). Claude Code sends confidential secrets with `client_secret_post`, which X rejects.
+
+        ```bash
+        claude mcp add x-ads https://ads-api.x.com/mcp \
+          --transport http \
+          --client-id YOUR_OAUTH2_CLIENT_ID \
+          --callback-port 8080
+        ```
+
+        Run `/mcp` inside Claude Code to sign in. By default, Claude Code requests the scopes advertised by the server; to restrict them, set `"oauth": { "scopes": "ads.read offline.access" }` (space-separated) on the server entry in `~/.claude.json`.
+
+        Alternatively, connect with a static bearer token:
+
+        ```bash
+        claude mcp add x-ads https://ads-api.x.com/mcp \
+          --transport http \
+          --header "Authorization: Bearer YOUR_ACCESS_TOKEN"
+        ```
+      </Tab>
+
+      <Tab title="Claude.ai (web)">
+        Requires a **Native App** (public client). Claude.ai sends confidential secrets with `client_secret_post`, which X rejects after you click **Authorize**.
+
+        1. Add a custom connector with URL `https://ads-api.x.com/mcp`.
+        2. Under **Advanced settings**, enter only your **OAuth Client ID** and leave **OAuth Client Secret** blank.
+        3. Click **Connect** and complete the X consent screen.
+      </Tab>
+
+      <Tab title="Custom client / SDK">
+        Point any Streamable HTTP MCP client at `https://ads-api.x.com/mcp` with a user OAuth 2.0 Bearer token; tools are discovered automatically via `tools/list`.
+
+        ```typescript
+        import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+
+        const transport = new StreamableHTTPClientTransport(
+          new URL("https://ads-api.x.com/mcp"),
+          {
+            requestInit: {
+              headers: { Authorization: "Bearer YOUR_ACCESS_TOKEN" },
+            },
+          }
+        );
+        ```
+
+        Verify connectivity with `curl`:
+
+        ```bash
+        curl -s -X POST https://ads-api.x.com/mcp \
+          -H "Authorization: Bearer YOUR_ACCESS_TOKEN" \
+          -H "Content-Type: application/json" \
+          -H "Accept: application/json, text/event-stream" \
+          -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+        ```
+
+        Need a token? See [Mint a user access token manually](#authentication-details) below.
+      </Tab>
+    </Tabs>
+  </Step>
+
+  <Step title="Verify with a prompt">
+    Start with a read-only check:
+
+    > List my X Ads accounts and show campaign spend and impressions over the last 7 days.
+
+    Then test a safe draft write flow:
+
+    > Create a draft campaign called "Test campaign" with a $10 daily budget line item for website clicks targeting US users.
+
+    The agent chains `list_ads_accounts` → `list_funding_instruments` → `create_campaign` → `create_line_item` → `search_targeting_locations` → `add_targeting_criterion`. Both the campaign and line item stay in `DRAFT` until you explicitly ask to activate them.
+  </Step>
+</Steps>
+
+---
+
+## Scopes and read-only mode
+
+### OAuth 2.0 scopes
+
+| Scope | Grants | Notes |
+| :---- | :---- | :---- |
+| `ads.read` | Read accounts, campaigns, line items, creatives, audiences, pixels, and analytics | Required for all read workflows |
+| `ads.write` | Create, update, pause, and activate campaigns, line items, targeting, audiences, cards, ad posts, and conversion tags | Omit for a read-only token |
+| `media.write` | Upload images (`media_upload`, `open_media_upload_box`) and manage media library items (`create_media_library_item`, `update_media_library_item`, `delete_media_library_item`, `delete_account_media`) | Optional; not needed for campaign management or read-only media browsing |
+| `offline.access` | Refresh tokens so sessions renew automatically | Strongly recommended. Without it, access tokens expire after ~2 hours. |
+
+### Read-only mode (`?read_only=true`)
+
+Append `?read_only=true` to the server URL (`https://ads-api.x.com/mcp?read_only=true`) to enforce read-only access server-side:
+
+* Only `GET`-backed read tools are returned in `tools/list` (write tools are omitted and refused even if your token includes `ads.write`).
+* Because filtering is based on HTTP method, `POST`-backed lookup tools such as `estimate_audience` are also excluded in read-only mode.
+* The server's `initialize` response tells the client the connection is read-only.
+
+See [Read-only mode](/tools/mcp#read-only-mode) for accepted query parameter variants.
+
+---
+
+## Capabilities
+
+The server exposes **79 tools** covering campaign setup, analytics, audiences, creatives, conversion tracking, and app campaigns. See the [API Reference](/x-ads-api/mcp/reference) for endpoint mappings.
 
 | Category | Tools |
 | :---- | :---- |
 | Accounts & Reads | `list_ads_accounts`, `list_campaigns`, `get_campaign`, `list_line_items`, `get_line_item`, `list_line_item_placements`, `list_funding_instruments`, `get_funding_instrument`, `list_promoted_posts`, `get_promoted_post`, `list_account_posts`, `get_active_entities` |
+| Campaign Management | `create_campaign`, `update_campaign`, `activate_campaign`, `create_line_item`, `update_line_item`, `activate_line_item`, `add_targeting_criterion`, `batch_targeting_criteria`, `remove_targeting`, `create_ad_post`, `promote_post`, `delete_promoted_post` |
 | Analytics | `get_account_stats`, `get_campaign_reach` |
-| Targeting | `search_targeting_interests`, `search_targeting_locations`, `list_targeting_criteria`, `get_targeting_criterion`, `estimate_audience` |
+| Targeting & Sizing | `search_targeting_interests`, `search_targeting_locations`, `list_targeting_criteria`, `get_targeting_criterion`, `estimate_audience` |
 | Audiences | `list_custom_audiences`, `get_custom_audience`, `create_custom_audience`, `update_custom_audience`, `delete_custom_audience`, `list_custom_audience_targeted`, `list_do_not_reach_lists`, `create_do_not_reach_list`, `delete_do_not_reach_list`, `batch_do_not_reach_list_users` |
-| Creatives & Media | `list_cards`, `get_card`, `create_card`, `delete_card`, `list_media_library`, `get_media_library_item`, `create_media_library_item`, `update_media_library_item`, `delete_media_library_item`, `list_account_media`, `get_account_media`, `delete_account_media`, `list_media_creatives`, `get_media_creative`, `create_media_creative`, `delete_media_creative`, `list_post_previews` |
-| Conversion Tracking (web) | `list_web_event_tags`, `get_web_event_tag`, `create_web_event_tag`, `update_web_event_tag`, `delete_web_event_tag` |
-| App Events & Tracking Tags | `list_app_event_tags`, `get_app_event_tag`, `create_app_event_tag`, `delete_app_event_tag`, `list_tracking_tags`, `get_tracking_tag`, `create_tracking_tag`, `update_tracking_tag`, `delete_tracking_tag` |
-| App Lists | `list_app_lists`, `get_app_list`, `create_app_list`, `delete_app_list` |
-| Writes | `create_campaign`, `update_campaign`, `activate_campaign`, `create_line_item`, `update_line_item`, `activate_line_item`, `add_targeting_criterion`, `remove_targeting`, `create_ad_post` (nullcast), `promote_post` |
+| Creatives & Media | `list_cards`, `get_card`, `create_card`, `delete_card`, `media_upload`, `open_media_upload_box`, `list_media_library`, `get_media_library_item`, `create_media_library_item`, `update_media_library_item`, `delete_media_library_item`, `list_account_media`, `get_account_media`, `delete_account_media`, `list_media_creatives`, `get_media_creative`, `create_media_creative`, `delete_media_creative`, `list_post_previews` |
+| Conversion Tracking (Web) | `list_web_event_tags`, `get_web_event_tag`, `create_web_event_tag`, `update_web_event_tag`, `delete_web_event_tag` |
+| App Events, Tracking & Lists | `list_app_event_tags`, `get_app_event_tag`, `create_app_event_tag`, `delete_app_event_tag`, `list_tracking_tags`, `get_tracking_tag`, `create_tracking_tag`, `update_tracking_tag`, `delete_tracking_tag`, `list_app_lists`, `get_app_list`, `create_app_list`, `delete_app_list` |
+| Feedback | `submit_mcp_feedback` |
 
-## Get Started
+---
 
-### Step One: Register your X Ads App ID
+## Key concepts and behavior
 
-Go to the X Developer Console, create or reuse a previously created app.
+* **Draft-by-default safety:** `create_campaign` and `create_line_item` always create entities with `entity_status=DRAFT`. Pass `with_draft=true` to `list_campaigns` or `list_line_items` to view drafts. Keeping entities in `DRAFT` lets you edit fields like `funding_instrument_id`, `placements`, `pay_by`, and `start_time` before launch. Nothing serves or spends until `activate_campaign` and `activate_line_item` are called.
+* **Pausing vs. activating:** Pause a campaign or line item with `update_campaign` / `update_line_item` (`entity_status=PAUSED`, which permanently leaves `DRAFT`). To pause or remove a single ad, call `delete_promoted_post`; calling `promote_post` again with the same line item and post resumes it.
+* **Budgets, schedules, and micros:** In Ads API v12, budgets (`daily_budget_amount_local_micro`, `total_budget_amount_local_micro`), schedules (`start_time`, `end_time`), placements (`list_line_item_placements`), and pacing (`standard_delivery`) live on **line items**, not campaigns. Currency values are in **micros** of the account currency (`50000000` = `50.00`).
+* **Analytics windows and segmentation:** `get_account_stats` covers up to **7 days per call** (agents split longer date ranges into 7-day requests) and supports `segmentation_type` breakdowns (`AGE`, `GENDER`, `PLATFORMS`, `LOCATIONS`, `METROS`, `REGIONS`, `CONVERSION_TAGS`).
+* **Image and video creatives:** Images (JPG, PNG, GIF, or WEBP up to 5 MB) can be uploaded with `media_upload` (or interactively in chat clients with `open_media_upload_box`), registered via `create_media_library_item`, and attached to `create_ad_post` using `media_keys`. Upload videos in X Ads Manager, then find them with `list_media_library`.
+* **Batch targeting:** `batch_targeting_criteria` atomically creates or deletes up to 500 targeting criteria in a single request, useful for keyword, interest, or location lists.
+* **In-agent feedback:** Agents can report missing tools, unexpected errors, or workflow gaps directly with `submit_mcp_feedback`.
 
-In the app's settings, enable the below:
+---
 
-* **App Permissions:** Read and Write
+## Authentication details
 
-* **Type of app:** Native App (public client). (Confidential clients — Web App, Automated App or Bot — also work for Grok Build and manual token minting via `client_secret_basic`; never use `client_secret_post`, which X rejects.)
+### OAuth discovery metadata
 
-* **Callback URI / Redirect URL:** register the callback for the client that you'll use:
+Unauthenticated requests to `POST https://ads-api.x.com/mcp` return `401 Unauthorized` with:
 
-| Client | Callback to register |
+```http
+WWW-Authenticate: Bearer resource_metadata="https://ads-api.x.com/.well-known/oauth-protected-resource"
+```
+
+Clients follow standard MCP OAuth discovery from there:
+
+1. **Protected Resource Metadata:** `https://ads-api.x.com/.well-known/oauth-protected-resource` (and `/mcp` path variant) advertises `authorization_servers: ["https://api.x.com"]`, `bearer_methods_supported: ["header"]`, and `scopes_supported: ["ads.read", "ads.write", "media.write", "offline.access"]`.
+2. **Authorization Server Metadata:** `https://api.x.com/.well-known/oauth-authorization-server` advertises `authorization_endpoint` (`https://x.com/i/oauth2/authorize`), `token_endpoint` (`https://api.x.com/2/oauth2/token`), PKCE (`S256`), `authorization_code` / `refresh_token` grants, and token endpoint auth methods `none` and `client_secret_basic`.
+
+There is **no Dynamic Client Registration** (`registration_endpoint` is not advertised), so tools that require auto-registration (such as `mcp-remote`) cannot register automatically. Configure a pre-registered X app Client ID or a static Bearer token instead.
+
+<Accordion title="Mint and refresh a user access token manually">
+  Skip this if you use Grok Build, Grok, or Claude's built-in OAuth flow. Those clients mint and refresh tokens automatically.
+
+  1. Open this URL in a browser logged into the X account that has access to your ads account (replace `YOUR_CLIENT_ID`; omit `ads.write` for read-only or add `%20media.write` for image uploads):
+
+  ```text
+  https://x.com/i/oauth2/authorize?response_type=code&client_id=YOUR_CLIENT_ID&redirect_uri=http%3A%2F%2Flocalhost%3A8080%2Fcallback&scope=ads.read%20ads.write%20offline.access&state=adsmcp&code_challenge=challenge&code_challenge_method=plain
+  ```
+
+  2. Click **Authorize**. Copy the `code=` query parameter from the `localhost:8080/callback` URL and exchange it within ~30 seconds:
+
+  ```bash
+  curl -s -X POST https://api.x.com/2/oauth2/token \
+    -d 'client_id=YOUR_CLIENT_ID' \
+    -d 'grant_type=authorization_code' \
+    -d 'code=PASTE_CODE_HERE' \
+    -d 'redirect_uri=http://localhost:8080/callback' \
+    -d 'code_verifier=challenge'
+  ```
+
+  3. Save the `access_token` (~2 hour lifetime) and `refresh_token`. Refresh tokens rotate on every use, so always store the newest one:
+
+  ```bash
+  curl -s -X POST https://api.x.com/2/oauth2/token \
+    -d 'client_id=YOUR_CLIENT_ID' \
+    -d 'grant_type=refresh_token' \
+    -d 'refresh_token=YOUR_REFRESH_TOKEN'
+  ```
+</Accordion>
+
+---
+
+## Troubleshooting
+
+| Symptom | Cause / Fix |
 | :---- | :---- |
-| Grok (web) | `https://grok.com/connectors-oauth-exchange-code/` |
-| Grok Build (CLI) | `http://127.0.0.1:8080/callback` (must be `127.0.0.1`, not `localhost`) |
-| Claude Code | `http://localhost:8080/callback` |
-| Manual token mint | `http://localhost:8080/callback` |
-
-You may register multiple callbacks, but X keeps a single live OAuth grant per (app, user): signing in from a second client revokes the first client's tokens. In practice, use one client per X app — create one app per client if you want to run several simultaneously.
-
-* **Website URL:** `http://x.com`
-
-Under **Keys and tokens**, copy the **OAuth 2.0 Client ID** — the long string like `TzNHbE5X…6MTpjaQ`, **not** the numeric app ID shown elsewhere in the console. Native apps have no client secret (PKCE only).
-
-Under **Project Access**, click MANAGE and select **Ads Project** to automatically enable Ads API access to your App ID.
-
-Your X user must also have access to at least one ads account. You can open ads.x.com to ensure that your account is properly connected as MCP only sees accounts that you have access to.
-
-### Step Two: Connect your LLM
-
-The Ads MCP is a standard remote MCP server using the Streamable HTTP transport:
-
-* **Endpoint:** `https://ads-api.x.com/mcp` (all requests are HTTP POST with JSON-RPC; responses are SSE framed)
-
-**Choosing scopes:** `ads.read` grants the read and analytics tools, `ads.write` grants campaign and creative writes, and `offline.access` enables token refresh — always include it, or tokens expire in ~2 hours with no way to refresh. Add `media.write` if the agent will upload media or use the media library write tools (`create_media_library_item`, `update_media_library_item`, `delete_media_library_item`, `delete_account_media`); it is not needed for read-only media browsing or for campaign management. For a read-only agent that can browse and analyze but not create or change anything, omit `ads.write` — write tools will fail with authorization errors. Include both ads scopes for full campaign management, and add `media.write` only when media uploads or media-library writes are required. Each client recipe below shows where to set them.
-
-#### Grok Build (CLI)
-
-Add to `~/.grok/config.toml` — the OAuth keys must be camelCase (snake_case keys are silently ignored):
-
-```toml
-[mcp_servers.ads-mcp]
-url = "https://ads-api.x.com/mcp"
-
-[mcp_servers.ads-mcp.oauth]
-clientId = "YOUR_OAUTH2_CLIENT_ID"
-callbackPort = 8080
-scopes = ["ads.read", "ads.write", "offline.access"]  # optional: "media.write"
-```
-
-The `scopes` array is where you choose access — drop `"ads.write"` for a read-only agent. Add `"media.write"` only if the agent will upload media or use the media library write tools.
-
-Then run `grok` → `/mcps` → select `ads-mcp` → press `i` → complete the browser consent → done. The flow uses PKCE S256 and refreshes tokens automatically.
-
-No secret is needed with a Native App. If you use a confidential app, add `clientSecretEnvVar = "ADS_MCP_CLIENT_SECRET"` and export that variable in the same shell — never point it at an empty env var, which sends an empty secret.
-
-#### Grok (web)
-
-Go to grok.com/connectors → **New Connector** → **Custom**:
-
-* **Server URL:** `https://ads-api.x.com/mcp`
-
-* **Client ID:** your OAuth 2.0 Client ID string
-
-* **Client Secret:** leave blank
-
-* **Token Auth Method:** "none (PKCE only, recommended)"
-
-* Leave the auto-discovered endpoints as-is
-
-* Grok pre-fills the scope chips from the server's discovery metadata — delete all pre-filled chips and keep only `ads.read`, `ads.write`, `offline.access` (and optionally `media.write`).
-
-The scope chips are where you choose access — for a read-only agent, keep only `ads.read` and `offline.access`.
-
-Connect → complete the X consent screen → the connector is live.
-
-#### Claude Code
-
-Requires a public client — Claude Code sends `client_secret_post`, which X rejects for confidential clients:
-
-```bash
-claude mcp add x-ads https://ads-api.x.com/mcp \
-  --transport http \
-  --client-id YOUR_OAUTH2_CLIENT_ID \
-  --callback-port 8080
-```
-
-Then run `/mcp` inside Claude Code to sign in. There is no CLI flag for scopes — by default Claude Code requests the scopes the server advertises; to narrow to read-only, set `"oauth": { "scopes": "ads.read offline.access" }` on the server's entry in `~/.claude.json` (a single space-separated string). To include media library writes, use `"oauth": { "scopes": "ads.read ads.write media.write offline.access" }` (`media.write` is optional).
-
-Alternatively, use a static token:
-
-```bash
-claude mcp add x-ads https://ads-api.x.com/mcp \
-  --transport http \
-  --header "Authorization: Bearer YOUR_ACCESS_TOKEN"
-```
-
-#### User access token (curl, custom agents)
-
-The three clients above mint and refresh tokens automatically via OAuth login — skip this section unless your client only supports a static `Authorization` header.
-
-To mint a token manually, open the below URL in a browser logged in as the X account that owns your ads account (replace `YOUR_CLIENT_ID`):
-
-```text
-https://x.com/i/oauth2/authorize?response_type=code&client_id=YOUR_CLIENT_ID&redirect_uri=http%3A%2F%2Flocalhost%3A8080%2Fcallback&scope=ads.read%20ads.write%20offline.access&state=adsmcp&code_challenge=challenge&code_challenge_method=plain
-```
-
-The `scope=` parameter is where you choose access — the read-only variant is `scope=ads.read%20offline.access`. Add `%20media.write` if the agent will upload media or use the media library write tools.
-
-After clicking Authorize, the browser lands on a dead `localhost:8080/callback` page — copy the `code=` from the address bar and exchange it within ~30 seconds:
-
-```bash
-curl -s -X POST https://api.x.com/2/oauth2/token \
-  -d 'client_id=YOUR_CLIENT_ID' \
-  -d 'grant_type=authorization_code' \
-  -d 'code=PASTE_CODE_HERE' \
-  -d 'redirect_uri=http://localhost:8080/callback' \
-  -d 'code_verifier=challenge'
-```
-
-The response contains an `access_token` (~2 hours) and a `refresh_token`. When the access token expires, refresh without the browser:
-
-```bash
-curl -s -X POST https://api.x.com/2/oauth2/token \
-  -d 'client_id=YOUR_CLIENT_ID' \
-  -d 'grant_type=refresh_token' \
-  -d 'refresh_token=YOUR_REFRESH_TOKEN'
-```
-
-Refresh tokens rotate — always save the newest one — and when calls start failing with 401s, refresh and update the header in your client config.
-
-Point any MCP client or SDK at the endpoint with the token in an `Authorization` header; tools are discovered automatically via `tools/list`. For example, with the official TypeScript SDK:
-
-```typescript
-const transport = new StreamableHTTPClientTransport(
-  new URL("https://ads-api.x.com/mcp"),
-  { requestInit: { headers: { Authorization: "Bearer YOUR_ACCESS_TOKEN" } } }
-);
-```
-
-To check your token and connectivity without any client:
-
-```bash
-curl -s -X POST https://ads-api.x.com/mcp \
-  -H "Authorization: Bearer YOUR_ACCESS_TOKEN" \
-  -H "Content-Type: application/json" \
-  -H "Accept: application/json, text/event-stream" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
-```
-
-A successful response lists the server's tools (the 74 documented here among them). If you get a 401, your token is invalid or expired; a 403 means your app isn't enrolled yet (see step one).
-
-### Step Three: Test It
-
-Start with reads: *"List my ads accounts"*, *"Show my campaigns and how they performed last week"*. Then try the write flow, e.g.:
-
-> Using my X Ads Account, create a paused campaign called "Test campaign" with a $10 daily budget, then add a paused item with a website clicks objective and a $1 bid targeting US users.
-
-The model chains the tools itself (funding instrument lookup → campaign → line item → targeting). `create_line_item` requires `placements` as a comma-separated string (for example `ALL_ON_TWITTER` or `TWITTER_TIMELINE,TWITTER_PROFILE`); valid values for a product and objective come from `list_line_item_placements`. Budget, schedule, and pacing are set on the line item — `create_campaign` does not accept `standard_delivery`. Campaigns and line items are always created **PAUSED** — nothing spends until you explicitly activate with `activate_campaign` / `activate_line_item`. To pause a running line item, call `update_line_item` with `entity_status=PAUSED` (the only way to pause one); `activate_line_item` is the only way to make it eligible to spend again. Campaign pausing uses `update_campaign` with `entity_status=PAUSED`.
+| `401 Unauthorized` | Access token expired (include `offline.access` to auto-refresh) or was revoked because a second client signed in with the same X app |
+| `403 ClientNotEnrolled` | App is not attached to an **Ads Project**. In the [X Developer Console](https://console.x.com), open **Project Access → Manage** and enroll it. |
+| Connection fails right after clicking **Authorize** | Confidential app used with a client that sends `client_secret_post` (such as Claude Code or Claude.ai). Switch the app to **Native App** and leave Client Secret blank. |
+| Redirect / callback error in browser | Callback URI is not registered on the app (note: Grok Build CLI requires `http://127.0.0.1:8080/callback`, not `localhost`). |
+| `list_ads_accounts` returns empty | Signed-in X user has no ads account access. Check permissions at [ads.x.com](https://ads.x.com). |
+| Newly created campaign or line item doesn't appear in list calls | New entities start in `DRAFT`. Pass `with_draft=true` to `list_campaigns` or `list_line_items`. |
+| Media upload refused for missing permission | Re-authenticate with the `media.write` scope included |
