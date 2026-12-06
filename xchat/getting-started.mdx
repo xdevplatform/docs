@@ -11,8 +11,12 @@ X Chat apps use two pieces together:
 
 | Component | Role |
 |:----------|:-----|
-| **[Chat XDK](/xchat/xchat-xdk)** | Encryption, decryption, signing, and private key storage (secure key backup or a key blob) |
-| **X API** | Public keys, conversation keys, messages, and events: via the [Python](/xdks/python/overview), [TypeScript](/xdks/typescript/overview), [Java](/xdks/java/overview), [C#](/xdks/csharp/overview), or [Ruby](/xdks/ruby/overview) XDK, or HTTPS with a user access token |
+| **[Chat XDK](/xchat/chat-xdk/overview)** | Encryption, decryption, signing, connected apps, and private key storage (secure key backup or a key blob) |
+| **X API** | Public keys, conversation keys, messages, and events via the [Python](/xdks/python/overview), [TypeScript](/xdks/typescript/overview), [Java](/xdks/java/overview), [C#](/xdks/csharp/overview), or [Ruby](/xdks/ruby/overview) XDK, or HTTPS with a user access token |
+
+<Tip>
+**Building an app that acts for a business or user?** Use the [connected-apps path](/xchat/chat-xdk/connected-apps) instead of asking them for their private keys or PIN. Load only the app owner's keys, pass `clientAppId` to `setIdentity`, and post `requestBody` using the business's OAuth token. The walkthrough below covers operating an account whose keys you hold directly (such as a bot, a business running its own server, or an on-device client).
+</Tip>
 
 <Note>
 **Prerequisites**
@@ -45,15 +49,11 @@ X Chat apps use two pieces together:
   <Tab title="Rust">
     ```toml
     [dependencies]
-    # chat-xdk-core is not yet on crates.io; use the git dependency
-    chat-xdk-core = { git = "https://github.com/xdevplatform/chat-xdk" }  # pin a release tag in production, e.g. tag = "vX.Y.Z"
+    # Use default-features = false for ChatCore (key blobs and all crypto).
+    chat-xdk-core = { git = "https://github.com/xdevplatform/chat-xdk", default-features = false }  # pin a release tag in production, e.g. tag = "vX.Y.Z"
     reqwest = { version = "0.12", features = ["blocking", "json"] }
     serde_json = "1"
     base64 = "0.22"
-
-    # Required until thrift 0.24 is released on crates.io
-    [patch.crates-io]
-    thrift = { git = "https://github.com/apache/thrift.git", rev = "deb36fa409849de45973b04ffc3ce49d277ca90a" }
     ```
   </Tab>
   <Tab title="Go">
@@ -253,7 +253,9 @@ Then call **`set_identity(user_id, signing_key_version)`** once, with your user 
   </Tab>
 </Tabs>
 
-Server and bot samples often use a **key blob** (`export_keys` / `import_keys`). Client apps often use **secure key backup** (`setup` / `unlock` with a passcode). See the [Chat XDK](/xchat/xchat-xdk) reference for both paths.
+If your app acts on behalf of a business or another user, do not unlock or import their keys here. Load the app owner's keys and pass `clientAppId` to `setIdentity` instead. See [Connected apps](/xchat/chat-xdk/connected-apps).
+
+For an account you own directly, servers and bots usually load a key blob (`exportKeys` and `importKeys`) from a secret manager, while on-device client apps use secure key backup (`setup` and `unlock` with a passcode). See [Setup and identity](/xchat/chat-xdk/setup-and-identity) for all key storage options.
 
 <Note>
 **Bringing your own keys?** `import_keys` only accepts the opaque blob produced by `export_keys` from the Chat XDK. It is a versioned, private serialization of the full key state, not raw or PEM-encoded P-256 keys. You cannot construct this blob yourself: generate keys through `generate_keypairs` ([step 3](#3-create-and-register-keys-first-time-setup)), export the blob once, and store it base64-encoded. Hand-crafted or modified blobs fail to import.
@@ -413,6 +415,10 @@ Use a strong passcode for secure key backup. Losing the passcode or an unprotect
 Call **`prepare_conversation_key_change`** with every participant's identity public key; the sender identity comes from the session you set in step 2. One call generates a fresh conversation key, encrypts it for each participant, and signs the change. POST the result to the **add conversation keys** endpoint (`POST /2/chat/conversations/{id}/keys`). The body needs `conversation_key_version`, `conversation_participant_keys` (SDK `encrypted_key` → API `encrypted_conversation_key`), and **`action_signatures`** (required; the API rejects the call without them). Keep the **raw** conversation key for sending.
 
 The response returns the canonical conversation id (`data.conversation_id`: the hyphen-joined pair for a 1:1, or the g-prefixed id for a group) and the key change's `data.sequence_id`. Use that returned id for subsequent requests instead of reconstructing it client-side. The same call also **rotates** keys later: pass the existing conversation id to `prepare_conversation_key_change` and POST with the newer key version. Rotate when you suspect the conversation key was exposed. Rotation protects **future** messages only; messages encrypted under earlier key versions stay readable to anyone who holds those versions.
+
+<Note>
+Every send and prepare result also includes `requestBody` (ready-to-post `snake_case` JSON) and `restConversationId` (hyphenated for URL paths), so you can post `prepared.requestBody` directly to `/2/chat/conversations/${prepared.restConversationId}/keys` instead of mapping fields by hand. See [Posting results to the API](/xchat/chat-xdk/posting-to-the-api).
+</Note>
 
 <Warning>
 **Verify fetched keys before wrapping.** `prepare_conversation_key_change` encrypts the fresh conversation key to whatever public keys you pass. Check each fetched record first with `verify_key_binding(identity, signing, signature)` (passing the record's `public_key`, `signing_public_key`, and `identity_public_key_signature` fields from the public-keys API) so a substituted identity key cannot receive the conversation key.

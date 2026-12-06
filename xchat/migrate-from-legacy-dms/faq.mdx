@@ -84,7 +84,7 @@ There is no time limit on how far back you can read — page with `pagination_to
 <div className="x-faq-item" id="will-my-customers-notice">
 <div className="x-faq-q">Will my customers notice?</div>
 
-For most customers this is a small change. At most, a customer may need to enter their X Chat PIN once. Accounts that have never set up X Chat do not need an existing PIN, because you can create encryption keys for them through the API (never replace existing X Chat keys without the customer's explicit approval; storing customer keys on your servers requires X's approval).
+For most customers, this is a small change. With [connected apps](/xchat/chat-xdk/connected-apps), a business authorizes your app through OAuth with DM access and never needs to share its X Chat PIN or private keys with you. The business only needs X Chat enabled on its account.
 
 </div>
 
@@ -161,17 +161,19 @@ Each X Chat account has a set of private encryption keys that unlock and sign th
 <div className="x-faq-item" id="my-customers-staff-use-our-web-app-but-only-an-admin-knows-the-pin-does-that-work">
 <div className="x-faq-q">My customers' staff use our web app, but only an admin knows the PIN. Does that work?</div>
 
-**Yes, with approved server-side key storage.** Your backend can hold the account's encryption keys, decrypt messages as they come in, and display them to the customer's staff in your web app — staff never need the PIN.
+**Yes. Use [connected apps](/xchat/chat-xdk/connected-apps).** Once the business authorizes your app through OAuth with DM access, your backend decrypts and sends 1:1 messages on behalf of the business using the app owner's keys and the business's OAuth token. Neither the admin nor staff ever enter the business's X Chat PIN into your app or share the business's private keys.
 
-The PIN is used only once, when the admin connects the company's X account. Unlock and export the keys once, save them securely in your KMS/secret manager, and never save the PIN. If the admin later changes their PIN in the X app, the saved keys keep working. They stop working only if the account owner runs **Reset Chat** or resets a forgotten PIN — watch for a change in `public_key_version`, and if it changes, stop sending from that account and ask the admin to reconnect. Key export works in the server and native editions of `chat-xdk`, not in the browser edition.
+If a business instead runs its own self-hosted integration on its own infrastructure, the business can store its own exported key blob in its own secret manager and serve its staff from there.
 
 </div>
 
 <div className="x-faq-item" id="what-if-the-account-has-never-set-a-pin-or-the-admin-doesnt-know-it">
 <div className="x-faq-q">What if the account has never set a PIN, or the admin doesn't know it?</div>
 
-- **Never set up X Chat (`GET /2/users/{id}/public_keys` returns no keys):** You can create a new keypair for the account through the API and save it. Have the admin choose the account's PIN in your connect flow rather than picking one for them, so the business can still use X Chat in the X app later.
-- **Already uses X Chat, but the admin doesn't know the PIN:** Do **not** replace existing keys silently. If the customer authorizes it and understands the trade-off, you can create and register a new keypair through the API (have the admin choose a new PIN in your connect flow so they can also use X Chat in the X app), or the admin can reset their PIN in the X app. Either way, registering new keys replaces the account's previous identity and makes messages encrypted under the old keys unreadable.
+With [connected apps](/xchat/chat-xdk/connected-apps), your app never needs the business's PIN at all. The account only needs X Chat public keys registered on X:
+
+- **Never set up X Chat (`GET /2/users/{id}/public_keys` returns no keys):** Have the business enable X Chat in the X app (or, for an account the business owns and operates on its own infrastructure, generate and register keys once via `POST /2/users/{id}/public_keys`).
+- **Already uses X Chat, and the admin does not know the PIN:** A connected app still works once authorized via OAuth, without needing the PIN. Never replace existing keys silently, because registering new keys replaces the account's identity and makes messages encrypted under the old keys unreadable.
 
 Older unencrypted DMs do not need keys at all.
 
@@ -180,9 +182,9 @@ Older unencrypted DMs do not need keys at all.
 <div className="x-faq-item" id="how-do-i-check-whether-an-account-already-has-keys-or-can-receive-encrypted-chats">
 <div className="x-faq-q">How do I check whether an account already has keys or can receive encrypted chats?</div>
 
-Call `GET /2/users/{id}/public_keys` (or batch `GET /2/users/public_keys?ids=...`). If key backup details are returned, the account already uses X Chat — recover the existing keys with the PIN, or only create new keys with the customer's explicit approval (replacing keys makes messages encrypted under the old keys unreadable).
+Call `GET /2/users/{id}/public_keys` (or batch `GET /2/users/public_keys?ids=...`). If keys are returned, the account already uses X Chat, and any authorized connected apps appear in `connected_apps`. Never create new keys silently on an account that already has them.
 
-To check whether you can start an encrypted chat with someone, request `GET /2/users/{id}?user.fields=receives_your_chat` with the sending account's token: `encrypted` means you can, `unencrypted` means the pair cannot be encrypted yet, and `none` means you cannot message them.
+To check whether you can start an encrypted chat with someone, request `GET /2/users/{id}?user.fields=receives_your_chat` with the sending account's token. `encrypted` means you can, `unencrypted` means the pair cannot be encrypted yet, and `none` means you cannot message them.
 
 </div>
 
@@ -203,25 +205,20 @@ Unlock once per account and reuse the result — do not unlock per message or pe
 </div>
 
 <div className="x-faq-item" id="do-i-need-xs-approval-to-store-keys-on-my-servers">
-<div className="x-faq-q">Do I need X's approval to store keys on my servers?</div>
+<div className="x-faq-q">Do I need to store customers' keys on my servers?</div>
 
-**Yes.** Storing customers' keys on your servers requires approval from X. All of the following must be true:
+**No.** Use [connected apps](/xchat/chat-xdk/connected-apps) as the default whenever your platform acts for a business or user. Your server stores only the app owner's own keys and the business's OAuth token, and you never ask customers for their PIN or private keys.
 
-- Your customers are businesses or organizations, not individual consumers.
-- You run a business messaging or automation tool on their behalf.
-- Your customers knowingly give you their key material.
-- Each customer's keys are used only for that customer's own X Chat account.
-- You tell customers, in your product or contract, that keys are separate from sign-in access and that revoking your app's access does not revoke keys they already shared.
-- Your contract with each customer covers how you store and protect keys, who can access them, breach notice, and deleting or returning keys when the relationship ends.
-
-To start the review, send your X account representative a Yes or No for each point above along with a short description of how your product uses X DMs.
+A business running its own self-hosted integration (or a project running its own dedicated bot account) can hold its own account's keys in its own secret manager or HSM. See [Handling private keys](/xchat/handling-private-keys).
 
 </div>
 
 <div className="x-faq-item" id="if-a-customer-revokes-my-apps-access-are-the-keys-revoked-too">
-<div className="x-faq-q">If a customer revokes my app's access, are the keys revoked too?</div>
+<div className="x-faq-q">If a customer revokes my app's access, does my app lose access to their messages?</div>
 
-**No.** Revoking access only stops your app's API tokens; keys a customer already shared keep working. When a customer leaves, delete every copy and backup of their keys and instruct them to revoke your app's access and run **Reset Chat** in the X app. Reset Chat is the only way to invalidate previously shared keys — there is no app-level key revocation today.
+**Yes, with [connected apps](/xchat/chat-xdk/connected-apps).** When the business revokes OAuth access, X stops your API tokens and removes your app from `connected_apps` so future conversation keys are no longer wrapped to your app. Because your app never held the business's private keys, the business does not need to reset its chat identity.
+
+By contrast, if an account's own private keys were ever exported directly (for example on self-hosted infrastructure), revoking OAuth does not invalidate those keys, and only **Reset Chat** replaces them.
 
 </div>
 
@@ -242,14 +239,18 @@ X is reviewing this with its policy team and will update this answer.
 <div className="x-faq-item" id="can-we-export-keys-in-the-browser-can-the-pin-stay-off-our-servers">
 <div className="x-faq-q">Can we export keys in the browser? Can the PIN stay off our servers?</div>
 
-The browser edition of `chat-xdk` cannot export keys. Export works in the server and native editions: Node (`@xdevplatform/chat-xdk-server`), Python, Go, .NET, JVM, and Rust. If the PIN must not touch your servers, the business can run a small local tool that unlocks and exports the keys on its own machine and uploads only the exported keys. Without approved key storage, decryption works only in the account owner's own session, so background or scheduled processing is not possible. There is no way to export keys without the PIN.
+With [connected apps](/xchat/chat-xdk/connected-apps), the business's PIN and private keys never touch your servers at all. Your server uses only the app owner's keys.
+
+For accounts you own directly (such as a bot or a business's own self-hosted server), key export works in the server and native editions of `chat-xdk`: Node (`@xdevplatform/chat-xdk-server`), Python, Go, .NET, JVM, Ruby, and Rust. The browser edition (`@xdevplatform/chat-xdk`) intentionally cannot export keys so private keys stay inside secure key backup on the user's device.
 
 </div>
 
 <div className="x-faq-item" id="can-we-capture-messages-now-and-decrypt-them-after-the-customer-gives-us-keys">
-<div className="x-faq-q">Can we capture messages now and decrypt them after the customer gives us keys?</div>
+<div className="x-faq-q">Can we capture messages now and decrypt them later?</div>
 
-**Yes**, as long as the account keeps the same X Chat keys. Store the encrypted events now, including the conversation key-change events on each page, and decrypt them once the customer provides key access. If the owner runs Reset Chat or resets a forgotten PIN before then, messages encrypted under the old keys cannot be decrypted. Capturing alone does not let you reply; replies must be sent encrypted.
+With [connected apps](/xchat/chat-xdk/connected-apps), your app receives conversation keys for 1:1 conversations started or rotated after the business authorizes your app. Older 1:1 messages encrypted before authorization cannot be decrypted by a newly connected app.
+
+If a business holds its own keys on its own infrastructure, it can store encrypted events (including `meta.conversation_key_events`) and decrypt them later as long as the account has not run Reset Chat or reset a forgotten PIN. Capturing alone does not let you reply, because replies must be sent encrypted.
 
 </div>
 

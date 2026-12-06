@@ -1,53 +1,29 @@
 ---
 title: "Best practices for handling X Chat private keys and PINs"
 sidebarTitle: Handling private keys
-description: "Treat encryption PINs and private keys like root credentials: never share them with third parties, never put them on your servers for UI apps, and store them only with secure key backup or a hardened secret store."
-keywords: ["X Chat private keys", "PIN security", "key management", "secure key backup", "Juicebox", "key storage", "OAuth vs PIN", "chat security"]
+description: "Use connected apps by default when acting for users or businesses so you never ask for private keys or PINs, and protect keys when you operate your own account."
+keywords: ["X Chat private keys", "PIN security", "connected apps", "key management", "secure key backup", "Juicebox", "key storage", "OAuth vs PIN", "chat security"]
 ---
 
-X Chat identity and signing **private keys** are the root of a user's encrypted messaging identity. Anyone who holds them can unwrap conversation keys delivered to that identity and sign as that user for chat. Treat the encryption **PIN / passcode** the same way: it recovers those keys from secure key backup.
+X Chat identity and signing private keys are the root credentials of an encrypted messaging identity. Anyone who holds those keys can decrypt conversation keys wrapped to that identity and sign messages as that account. The encryption PIN has the same sensitivity because it recovers those keys from secure key backup.
 
-This page covers rules for every app type. For the recommended client architecture, see [Building UI apps with WASM](/xchat/building-ui-apps-with-wasm).
+If your app acts on behalf of a business or user, use the [connected-apps path](/xchat/chat-xdk/connected-apps) as the default. Connected apps let your platform read and send 1:1 messages for a business using the app owner's own keys and the business's OAuth token. The business never shares its private keys or PIN with you.
 
 ---
 
-## Critical warning for users and app builders
+## Never ask users or businesses for their private keys or PINs
 
 <Warning>
-**Never ask end users to share their encryption PIN or private keys with a third-party server, support agent, or “helper” app.**
+Do not ask users or businesses to enter their X Chat PIN into your server or export their private keys to your infrastructure.
 
-The PIN unlocks **root identity keys**. A party that obtains the PIN (or the private key blob) can:
+Private keys and PINs unlock root identity credentials:
 
-- Decrypt conversation keys wrapped to that identity (and therefore message history they can obtain as ciphertext)
-- Continue to send and receive as that cryptographic identity
-- Keep that ability **even if the user later revokes OAuth** for the app
+- Anyone who obtains them can decrypt conversation keys wrapped to that identity and read message history they can obtain as ciphertext.
+- Anyone who obtains them can continue signing messages as that identity.
+- Revoking OAuth stops API tokens, but it does not invalidate private keys someone already shared.
 
-Revoking OAuth stops API access for that app's tokens. It does **not** invalidate private keys the user already gave away. Prefer architectures where the PIN is entered only into **on-device** crypto ([WASM in the browser](/xchat/building-ui-apps-with-wasm) or a native client using the Chat XDK).
+Use [connected apps](/xchat/chat-xdk/connected-apps) when your app acts for a business or user. For direct user-facing chat clients, run [Chat XDK WASM in the browser](/xchat/building-ui-apps-with-wasm) or a native client so the user's PIN and private keys stay on the user's device.
 </Warning>
-
-### Product and docs copy you should show
-
-If your app requests DM-related OAuth scopes (`dm.read`, `dm.write`, and related scopes), pair the OAuth consent screen with clear product language:
-
-- Encryption keys stay on the user's device when you use the official client SDK path.
-- Users should never type their X Chat PIN into a website that forwards it to a backend.
-- Legitimate integrations use the [Chat XDK](/xchat/xchat-xdk) so PIN-backed recovery and crypto run locally (for browsers: WASM + secure key backup).
-- A malicious app that obtains private keys can exfiltrate them; there is no server-side “revoke this key” for a pure client-held root key today—design so users never need to hand root keys to you.
-
----
-
-## What counts as sensitive key material
-
-| Material | Sensitivity | Notes |
-|:---------|:------------|:------|
-| **Encryption PIN / passcode** | Critical | Recovers private keys from [secure key backup](/xchat/cryptography-primer#secure-key-backup-distributed-key-storage) |
-| **Identity private key** | Critical | Unwraps conversation keys for this user |
-| **Signing private key** | Critical | Proves authorship of messages and state changes |
-| **`export_keys` blob** | Critical | Opaque full private-key state from the Chat XDK; treat like a password file |
-| **Unwrapped conversation keys** | High | Decrypt messages in one conversation (versioned; still sensitive) |
-| **OAuth access / refresh tokens** | High | API access only—not a substitute for chat private keys, and not revoked by deleting keys |
-| **Juicebox realm auth tokens** | Medium | Authorize backup protocol for a user/key version; not the PIN |
-| **Public keys** | Public | Safe to fetch and store |
 
 ---
 
@@ -55,12 +31,61 @@ If your app requests DM-related OAuth scopes (`dm.read`, `dm.write`, and related
 
 | App type | Recommended key path | Do not |
 |:---------|:---------------------|:-------|
-| **User-facing web UI** | Browser [WASM Chat XDK](/xchat/building-ui-apps-with-wasm) + `setup` / `unlock` (secure key backup) | Send PIN or private keys to your servers; store raw key blobs in `localStorage` |
-| **Native mobile / desktop client** | Chat XDK on device + secure key backup or OS keystore-backed blob | Sync unencrypted key blobs to your cloud |
-| **Bot / automation on your infrastructure** | `export_keys` blob in a **secret manager** or HSM; load with `import_keys` | Commit blobs to git; log them; embed in client-side JS |
-| **Server that only moves ciphertext** | No private keys at all—proxy encrypted payloads | Decrypt “for convenience” on the server for UI users |
+| **Third-party app or platform acting for a business or user** | [Connected app](/xchat/chat-xdk/connected-apps) (`clientAppId` on `setIdentity`) using the app owner's keys and the business's OAuth token | Ask the business or user for their PIN or private keys |
+| **Business running its own self-hosted integration** | The business holds its own `exportKeys` blob in its own secret manager or HSM and loads it with `importKeys` | Share that key blob with third-party platforms, commit it to git, or log it |
+| **Dedicated bot account owned by your project** | Generate and register the bot's keys once, store its `exportKeys` blob in your secret manager or HSM, and load it with `importKeys` | Register new keys on every startup, commit blobs to git, or log them |
+| **User-facing web chat UI** | Browser [WASM Chat XDK](/xchat/building-ui-apps-with-wasm) (`@xdevplatform/chat-xdk`) with on-device `setup` and `unlock` | Send the PIN or private keys to your servers, or store raw key blobs in `localStorage` |
+| **Native mobile or desktop chat client** | Chat XDK on device with secure key backup or an OS keystore | Sync unencrypted key blobs to cloud servers |
+| **Server that only relays ciphertext** | Hold no private keys and forward encrypted payloads as is | Decrypt messages on the server when the client can decrypt locally |
 
-Client apps should prefer **secure key backup**. Servers and bots often use an exported key blob. Details: [Getting Started](/xchat/getting-started#2-initialize-the-chat-xdk-with-existing-keys).
+---
+
+## Connected apps as the default for acting on behalf of others
+
+When a business authorizes your connected app through OAuth with DM scopes, X automatically includes your app in the business's `GET /2/users/{id}/public_keys` record.
+
+1. Your server loads only the **app owner's** private keys from your own secret manager.
+2. Your server configures a dedicated `Chat` session with `setIdentity({ userId: appOwnerId, signingKeyVersion, clientAppId })`.
+3. Any 1:1 conversation with the business wraps a copy of the conversation key to your connected app automatically.
+4. Your server decrypts and sends 1:1 messages on behalf of the business using the business's OAuth token.
+5. If the business revokes OAuth access, X removes your app from `connected_apps` and stops your API tokens cleanly without requiring the business to reset its chat identity.
+
+For the complete integration guide, see [Connected apps](/xchat/chat-xdk/connected-apps).
+
+---
+
+## Supported alternative: the business holds its own keys
+
+A business that runs its own infrastructure (or needs capabilities outside connected-app 1:1 scope, such as groups or message deletes) can hold its own account's private keys on its own servers.
+
+- Run the Chat XDK inside the business's own environment using a server binding (`@xdevplatform/chat-xdk-server`, Python, Go, Rust, C#, Java, or Ruby).
+- Store one key blob per account (keyed by `user_id` and `public_key_version`) in a managed KMS, HSM, or secret manager with least-privilege access and audited reads.
+- If the business unlocks an existing account from secure key backup to export its blob onto its own server, unlock once, store the blob, and discard the PIN immediately.
+- Never replace existing keys on an account that already uses X Chat in the official X app unless the account owner explicitly intends to reset their identity, because registering new keys makes messages encrypted under the old keys unreadable.
+
+### Key lifecycle events when holding your own keys
+
+| Event | What happens | Required action |
+|:------|:-------------|:----------------|
+| **Account owner changes their PIN** | An exported `exportKeys` blob keeps working because it does not depend on the PIN. | No action needed. |
+| **Account owner runs Reset Chat** | X mints a new `public_key_version`, and the old blob stops matching. | Watch for `public_key_version` changes, stop sending with the old blob, and load the new keys. |
+| **Account owner resets a forgotten PIN or exhausts the guess budget** | Messages encrypted under the old keys become unreadable, and `public_key_version` rotates. | Never auto-retry wrong PINs. Re-initialize with the new keys. |
+| **Key blob is suspected leaked** | Anyone holding the blob can decrypt past and future conversation keys wrapped to that identity. | Rotate to a fresh identity via Reset Chat, delete all exposed copies, and treat historical ciphertext wrapped to the leaked identity as exposed. |
+
+---
+
+## Sensitivity of key material
+
+| Material | Sensitivity | Notes |
+|:---------|:------------|:------|
+| **Encryption PIN** | Critical | Recovers private keys from [secure key backup](/xchat/cryptography-primer#secure-key-backup-distributed-key-storage) |
+| **Identity private key** | Critical | Unwraps conversation keys for an account |
+| **Signing private key** | Critical | Proves authorship of messages and signed actions |
+| **`exportKeys` blob** | Critical | Opaque unencrypted private-key state from the Chat XDK, equivalent to a root password |
+| **Unwrapped conversation keys** | High | Decrypts messages in one conversation version |
+| **OAuth access and refresh tokens** | High | Authorizes X API calls |
+| **Juicebox realm auth tokens** | Medium | Authorizes the backup protocol for a user and key version, separate from the PIN |
+| **Public keys** | Public | Safe to fetch, cache, and share |
 
 ---
 
@@ -68,74 +93,49 @@ Client apps should prefer **secure key backup**. Servers and bots often use an e
 
 ### Do
 
-- **Collect the PIN only in trusted client UI** that feeds the Chat XDK (`unlock` / `setup`) on the same device.
-- **Keep keys in memory only while needed.** After unlock, reuse the same Chat instance for the session; call `lock()` or `free()` on logout.
-- **Zeroize PIN buffers when the API allows** (for example pass a `Uint8Array` PIN in JS so you can clear it after `unlock`).
-- **Store bot key blobs in a secret manager** (or HSM), encrypt at rest, restrict IAM, rotate process credentials often.
-- **Log carefully:** never log PINs, private keys, key blobs, unwrapped conversation keys, or full secure-backup responses.
-- **Defend the client:** XSS, malicious extensions, and compromised dependencies can read in-memory keys even when the network path is clean.
+- Use [connected apps](/xchat/chat-xdk/connected-apps) whenever your app acts for another user or business.
+- Collect a PIN only in trusted on-device UI that passes it directly to local Chat XDK `unlock` or `setup` for the signed-in user's own account.
+- Keep keys in memory only while needed, reuse one unlocked `Chat` instance per session, and call `lock()` or `free()` on logout.
+- Pass byte buffers (`Uint8Array`, `bytearray`, or `byte[]`) for PINs and exported keys and overwrite them with zeros immediately after use.
+- Store app-owner, bot, and self-hosted business key blobs in a managed secret manager or HSM with restricted IAM and audited access.
+- Scrub PINs, private keys, key blobs, unwrapped conversation keys, and full backup responses from logs and telemetry.
+- Harden browser apps against XSS with CSP and dependency hygiene because scripts running in the page can reach in-memory keys.
 
 ### Do not
 
-- **Do not** email, screenshot, or ticket a PIN or key blob.
-- **Do not** put private keys or PINs in query strings, analytics, error trackers, or CDN logs.
-- **Do not** ship end-user private keys to “make the backend simpler.”
-- **Do not** confuse **OAuth revoke** with **key revoke**. Disconnecting an app does not erase keys a user already exported or typed into a hostile client.
-- **Do not** store raw `export_keys` output in `localStorage` or unencrypted IndexedDB for production UI apps.
-- **Do not** register a fresh server keypair (`POST /2/users/{id}/public_keys`) for an account that already uses X Chat on the official X app — it replaces the account's identity and breaks X Chat on the official app.
-- **Do not** call `unlock(passcode)` per message or per request from server infrastructure. Backup realms enforce an IP-based rate limit (~30 `unlock()` calls per minute per egress IP) that is separate from `api.x.com` limits. Unlock once and reuse the `Chat` instance in memory, or persist `export_keys()` in a secret manager/HSM and load with `import_keys()` on native bindings.
-- **Do not** auto-retry a failed `unlock(passcode)` call. Secure key backup enforces a small, hardware-enforced, **non-renewable** wrong-PIN budget (`juicebox_config.max_guess_count`). Exhausting it deletes the key share and makes older encrypted messages unreadable. Fail closed after one wrong PIN and prompt the account owner.
+- Do not ask end users or businesses to send their X Chat PIN or private keys to a third-party server.
+- Do not email, screenshot, log, or put PINs or key blobs in query strings, error trackers, or source control.
+- Do not store raw `exportKeys` blobs in `localStorage` or unencrypted IndexedDB in production browser apps.
+- Do not register a new keypair (`POST /2/users/{id}/public_keys`) on an account that already uses X Chat in the official X app because it replaces the account's identity.
+- Do not call `unlock` per message or per request from server infrastructure. Backup realms enforce an IP-based rate limit (about 30 unlocks per minute per egress IP) that is separate from `api.x.com` limits.
+- Do not auto-retry a failed `unlock` call. Secure key backup enforces a small, hardware-enforced, non-renewable wrong-PIN budget (`juicebox_config.max_guess_count`). Exhausting it deletes the key share and makes older encrypted messages unreadable. Fail closed after one wrong attempt.
 
 <Warning>
-**No forward secrecy:** Conversation keys are wrapped to long-lived P-256 identity keys. If an account's identity private key is compromised, the holder can decrypt **past and future** conversation keys wrapped to that identity (rotating a conversation key protects only future messages). Disclose this to customers and treat leaked key material as a historical exposure.
+**No forward secrecy:** Conversation keys are wrapped to long-lived P-256 identity keys. If an identity private key is compromised, the holder can decrypt past and future conversation keys wrapped to that identity. Rotating a conversation key protects future messages only.
 </Warning>
-
----
-
-## B2B / multi-tenant key custody
-
-Do **not** collect encryption PINs or private keys from consumer end users. For **business-to-business platforms** (customer care, social media management, archiving, automation) that must operate messaging on behalf of business accounts also used in the official X app, server-side key custody is supported **only with explicit X partner approval** (contact your X account representative) and all of the following:
-
-- **Business customers only:** Customers are businesses/organizations, not consumers; keys are used strictly for that business's own X Chat identity and conversations.
-- **Knowing consent & disclosure:** The business knowingly provides key material (one-time PIN unlock to export the key blob, then immediately discard the PIN) and is explicitly told that encryption keys are separate from OAuth — revoking OAuth does **not** revoke previously shared keys.
-- **Contract / DPA coverage:** Covers key custody, KMS/HSM encryption at rest, least-privilege access, audited reads, breach notification, and deletion/return on termination.
-- **One secret per tenant:** Store one key blob per account (`user_id` + `public_key_version`) in a managed KMS/HSM/Secrets Manager with isolated decrypt workers; never pool tenant keys or store the PIN.
-
-### Key lifecycle events to handle
-
-| Event | What happens | Required action |
-|:------|:-------------|:----------------|
-| **Owner changes their PIN** | Exported `export_keys()` blob keeps working (it does not depend on the PIN) | No action needed |
-| **Owner runs Reset Chat** | A new `public_key_version` is minted; the old blob no longer matches | Detect `public_key_version` mismatch, mark the tenant as needing re-onboarding, stop sending, and request a fresh one-time unlock + export |
-| **Owner resets a forgotten PIN or exhausts guess limit** | Messages encrypted under the previous keys become unreadable | Never auto-retry PINs; route to re-onboarding |
-| **Customer revokes OAuth or offboards** | API tokens stop working, but previously exported keys remain cryptographically valid | Delete all copies/backups of the key blob and instruct the business to revoke app access **and run Reset Chat** in the X app |
 
 ---
 
 ## Browser session persistence
 
-Production browser apps should optimize for **security first**, then UX:
+Production browser chat UIs should prioritize security over silent persistence:
 
-| Strategy | Security | UX | Recommendation |
-|:---------|:---------|:---|:---------------|
-| **Unlock once per page load; hold Chat in memory** | Strong | PIN after every full reload; no PIN per message | **Default recommendation** |
-| **Re-prompt PIN on every message** | Strong but noisy | Poor | Avoid (demo-only anti-pattern) |
-| **Plaintext or base64 key blob in `localStorage`** | Weak (any XSS or shared device reads keys) | Convenient | **Do not use in production** |
-| **PIN-gated secure key backup only** (Juicebox) | Strong; guess-limited recovery | PIN on new device / reload | **Preferred durable storage** |
+| Strategy | Security | User experience | Recommendation |
+|:---------|:---------|:----------------|:---------------|
+| **Unlock once per page load and hold `Chat` in memory** | Strong | User enters PIN after a full reload, not per message | Default recommendation |
+| **Re-prompt PIN on every message** | Strong but disruptive | Poor | Avoid |
+| **Raw key blob in `localStorage`** | Weak (any XSS or shared device reads keys) | Convenient | Do not use in production |
+| **PIN-gated secure key backup (Juicebox)** | Strong, with hardware-enforced guess limits | PIN on new device or reload | Preferred durable storage |
 
-Internal demos sometimes export keys to `localStorage` for convenience. That is fine for throwaway prototypes; it is **not** a production pattern. Prefer:
-
-1. `createChat` + `unlock(pin)` after reload.
-2. Module-level or framework context holding the unlocked instance for SPA navigation.
-3. `lock()` when the tab logs out or the user locks the app.
-
-If you add extra “stay unlocked on this device” behavior, wrap any persisted material with **Web Crypto** (non-extractable keys where possible), bind it to the user session, and still never upload that material to your servers. The durable recovery path remains the user's PIN and secure key backup—not a second copy of the root key on your infrastructure.
+1. Create the browser `Chat` instance with `@xdevplatform/chat-xdk` and call `unlock(pin)` once after reload.
+2. Keep the unlocked instance in module state or framework context during SPA navigation.
+3. Call `lock()` or `free()` when the user logs out or locks chat.
 
 ---
 
-## OAuth scopes vs encryption keys
+## OAuth scopes and encryption keys
 
-These are separate control planes:
+OAuth tokens and private keys are separate control planes:
 
 ```mermaid
 flowchart LR
@@ -145,43 +145,36 @@ flowchart LR
     end
 
     subgraph Crypto
-        PIN[User PIN]
-        PK[Private keys]
-        PIN --> PK
-        PK --> E[Encrypt / decrypt / sign]
+        K[App owner keys or user keys]
+        K --> E[Encrypt, decrypt, and sign]
     end
 
     API -->|ciphertext| E
 ```
 
-- **OAuth** authorizes API calls (list conversations, post ciphertext, fetch events).
-- **Private keys** authorize cryptographic access to message contents.
+- **OAuth** authorizes API requests (listing conversations, fetching events, posting ciphertext, and authorizing a connected app).
+- **Private keys** authorize cryptographic access to message content and signatures.
 
-A complete product should:
-
-1. Request only the DM scopes it needs.
-2. Explain why DM access is required.
-3. Run crypto **on device** so OAuth never becomes a channel for collecting PINs.
-4. Stop holding tokens on logout; separately `lock()` chat keys.
+With [connected apps](/xchat/chat-xdk/connected-apps), OAuth revocation removes your app from the business's `connected_apps` list so access stops cleanly. When an account holds its own keys directly, revoking OAuth does not invalidate previously exported keys.
 
 ---
 
 ## Operational checklist
 
-- [ ] No PIN or private key fields on server request bodies for UI flows  
-- [ ] Secure key backup (`setup` / `unlock`) for clients; secret manager for bot blobs  
-- [ ] Unlocked Chat instance scoped to one user session; cleared on logout  
-- [ ] Logging and APM scrubbed of secrets  
-- [ ] CSP and XSS controls on any page that can unlock chat  
-- [ ] User-facing copy: never share PIN with third parties  
-- [ ] Incident plan: if a bot blob leaks, rotate keys / re-register and treat historical ciphertext as exposed to the holder of the old key  
+- [ ] Apps acting for businesses or users use [connected apps](/xchat/chat-xdk/connected-apps) instead of collecting PINs or private keys.
+- [ ] App-owner, bot, and self-hosted business key blobs live in a managed secret manager or HSM, never in git, environment dumps, or logs.
+- [ ] Browser UIs run `@xdevplatform/chat-xdk` on device and never send PINs or private keys to a server.
+- [ ] Unlocked `Chat` instances are scoped to one account and cleared with `lock()` or `free()` on logout.
+- [ ] Logs and APM scrub all key material, PINs, and plaintext.
+- [ ] Failed `unlock` calls never auto-retry.
 
 ---
 
 ## Related reading
 
-- [Building UI apps with WASM](/xchat/building-ui-apps-with-wasm) — client architecture  
-- [Cryptography primer](/xchat/cryptography-primer) — identity keys, conversation keys, secure key backup  
-- [Getting Started](/xchat/getting-started) — register keys and send a message  
-- [Chat XDK](/xchat/xchat-xdk) — API reference  
-- [Fundamentals: Security](/fundamentals/security) — OAuth and API credential hygiene  
+- [Connected apps](/xchat/chat-xdk/connected-apps): act for a business in 1:1 chats without sharing private keys
+- [Chat XDK setup and identity](/xchat/chat-xdk/setup-and-identity): configure keys, `setIdentity`, and multi-user sessions
+- [Building UI apps with WASM](/xchat/building-ui-apps-with-wasm): on-device browser chat architecture
+- [Cryptography primer](/xchat/cryptography-primer): identity keys, conversation keys, and secure key backup
+- [Getting Started](/xchat/getting-started): register keys and send your first message
+- [Fundamentals: Security](/fundamentals/security): OAuth and API credential hygiene
