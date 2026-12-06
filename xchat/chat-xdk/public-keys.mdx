@@ -227,7 +227,9 @@ A prepare call (`prepareConversationKeyChange`, `prepareGroupCreate`, `prepareGr
 
 ## Share a public-key cache across users
 
-Each `Chat` instance holds its own private keys and conversation-key cache, but other users' public keys are the same for every user on your server. Give every `Chat` instance the same `resolvePublicKeys` function backed by one process-wide cache.
+In **connected-app mode**, one dedicated `appChat` instance (loaded with the app owner's keys and `clientAppId`) handles 1:1 conversations across every business that authorized that app, so its own `resolvePublicKeys` hook already caches public keys for the app session.
+
+If your server runs multiple `Chat` instances (for example, multiple connected apps, or a self-hosted server holding direct keys for several accounts without `clientAppId`), give every `Chat` instance the same `resolvePublicKeys` function backed by one process-wide TTL cache so lookups for the same user cost one API call.
 
 Design the shared cache to:
 
@@ -267,18 +269,41 @@ async function resolvePublicKeys(userIds: string[]): Promise<PublicKeyRecords> {
   return out;
 }
 
+// Default: one connected-app session shared across all businesses that authorized this app.
+export async function createConnectedAppChat(config: {
+  appOwnerId: string;
+  appOwnerKeyBytes: Uint8Array;
+  appOwnerKeyVersion: string;
+  clientAppId: string;
+}): Promise<ServerChat> {
+  const appChat = await createChat({ resolvePublicKeys });
+  appChat.importKeys({ keys: config.appOwnerKeyBytes, signingKeyVersion: config.appOwnerKeyVersion });
+  appChat.setIdentity({
+    userId: config.appOwnerId,
+    signingKeyVersion: config.appOwnerKeyVersion,
+    clientAppId: config.clientAppId, // The connected app's client ID. Turns on connected-app mode for this session and infers the business sender, so the business never shares its keys or PIN.
+  });
+  return appChat;
+}
+```
+
+### Alternative: one direct-account `Chat` per signed-in user
+
+If your server holds direct keys for multiple accounts you own (without `clientAppId`), keep one `Chat` instance per account in a map and pass the same shared `resolvePublicKeys` function to every instance:
+
+```typescript
 const chats = new Map<string, Promise<ServerChat>>();
 
-export function chatFor(user: { id: string; privateKeys: Uint8Array; signingKeyVersion: string }): Promise<ServerChat> {
-  let pending = chats.get(user.id);
+export function chatFor(account: { id: string; privateKeys: Uint8Array; signingKeyVersion: string }): Promise<ServerChat> {
+  let pending = chats.get(account.id);
   if (!pending) {
     pending = (async () => {
       const chat = await createChat({ resolvePublicKeys });
-      chat.importKeys({ keys: user.privateKeys, signingKeyVersion: user.signingKeyVersion });
-      chat.setIdentity({ userId: user.id, signingKeyVersion: user.signingKeyVersion });
+      chat.importKeys({ keys: account.privateKeys, signingKeyVersion: account.signingKeyVersion });
+      chat.setIdentity({ userId: account.id, signingKeyVersion: account.signingKeyVersion });
       return chat;
     })();
-    chats.set(user.id, pending);
+    chats.set(account.id, pending);
   }
   return pending;
 }

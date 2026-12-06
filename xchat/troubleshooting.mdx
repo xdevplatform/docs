@@ -77,44 +77,77 @@ Secure key backup (`unlock`, `setup`, `change_pin`, `delete`) sends multiple rec
 
 ### Encrypt or decrypt fails because keys or identity are not set
 
-Load private keys first, then set the **session identity**: your user id plus the `public_key_version` from your record on X. The `encrypt_*` and `prepare_*` methods sign with it; calling them with no session identity (and no explicit per-call override) is an error.
+Load private keys first, then call `setIdentity` with the account's user ID and registered `public_key_version` (plus `clientAppId` for connected-app sessions, or omit `clientAppId` for direct-account sessions). Calling an encrypt or prepare method without a session identity fails with `InvalidState`.
 
 <Tabs>
-  <Tab title="Python">
-    ```python
-    chat.unlock(passcode)  # or: chat.import_keys(blob)
-    chat.set_identity(my_user_id, signing_key_version)
-    ```
-  </Tab>
   <Tab title="TypeScript">
     ```typescript
-    await chat.unlock(passcode);
-    chat.setIdentity(myUserId, signingKeyVersion);
+    appChat.importKeys({ keys: appOwnerKeyBytes, signingKeyVersion: appOwnerKeyVersion });
+    appChat.setIdentity({
+      userId: appOwnerId,
+      signingKeyVersion: appOwnerKeyVersion,
+      clientAppId, // The connected app's client ID. Turns on connected-app mode for this session and infers the business sender, so the business never shares its keys or PIN.
+    });
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    app_chat.import_keys(
+        ImportKeysParams(app_owner_key_bytes, signing_key_version=app_owner_key_version)
+    )
+    app_chat.set_identity(
+        SetIdentityParams(
+            app_owner_id,
+            app_owner_key_version,
+            client_app_id=client_app_id,  # The connected app's client ID. Turns on connected-app mode for this session and infers the business sender, so the business never shares its keys or PIN.
+        )
+    )
     ```
   </Tab>
   <Tab title="Rust">
     ```rust
-    chat.import_keys(&blob)?;
-    chat.set_identity(&my_user_id, &signing_key_version);
+    app_chat.import_keys(
+        &ImportKeysParams::new(app_owner_key_bytes)
+            .with_signing_key_version(app_owner_key_version),
+    )?;
+    app_chat.set_identity(
+        &SetIdentityParams::new(app_owner_id, app_owner_key_version)
+            .with_client_app_id(client_app_id), // The connected app's client ID. Turns on connected-app mode for this session and infers the business sender, so the business never shares its keys or PIN.
+    )?;
     ```
   </Tab>
   <Tab title="Go">
     ```go
-    blob, _ := chatxdk.Base64ToBytes(privateKeysB64)
-    _ = chat.ImportKeys(blob)
-    _ = chat.SetIdentity(myUserID, signingKeyVersion)
+    blob, _ := chatxdk.Base64ToBytes(appOwnerPrivateKeysB64)
+    _ = appChat.ImportKeys(chatxdk.ImportKeysParams{
+        Keys:              blob,
+        SigningKeyVersion: appOwnerKeyVersion,
+    })
+    _ = appChat.SetIdentity(chatxdk.SetIdentityParams{
+        UserID:            appOwnerID,
+        SigningKeyVersion: appOwnerKeyVersion,
+        ClientAppID:       clientAppID, // The connected app's client ID. Turns on connected-app mode for this session and infers the business sender, so the business never shares its keys or PIN.
+    })
     ```
   </Tab>
   <Tab title="C#">
     ```csharp
-    chat.ImportKeys(blobBytes);
-    chat.SetIdentity(myUserId, signingKeyVersion);
+    appChat.ImportKeys(new ImportKeysParams(appOwnerKeyBytes)
+    {
+        SigningKeyVersion = appOwnerKeyVersion,
+    });
+    appChat.SetIdentity(new SetIdentityParams(appOwnerId, appOwnerKeyVersion)
+    {
+        ClientAppId = clientAppId, // The connected app's client ID. Turns on connected-app mode for this session and infers the business sender, so the business never shares its keys or PIN.
+    });
     ```
   </Tab>
   <Tab title="Java">
     ```java
-    chat.importKeys(blobBytes);
-    chat.setIdentity(myUserId, signingKeyVersion);
+    appChat.importKeys(new ImportKeysParams(appOwnerKeyBytes, appOwnerKeyVersion));
+    SetIdentityParams identity = new SetIdentityParams(appOwnerId, appOwnerKeyVersion);
+    identity.clientAppId = clientAppId; // The connected app's client ID. Turns on connected-app mode for this session and infers the business sender, so the business never shares its keys or PIN.
+    appChat.setIdentity(identity);
     ```
   </Tab>
 </Tabs>

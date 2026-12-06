@@ -2,14 +2,32 @@
 title: "Chat XDK overview and installation"
 sidebarTitle: Overview
 description: "Install the Chat XDK in TypeScript, JavaScript, Python, Go, Rust, C#, Java, or Ruby and learn how it fits with the X Chat API."
-keywords: ["Chat XDK", "chat-xdk", "install", "encryption SDK", "X Chat", "WASM", "Python", "TypeScript", "Go", "Rust", "C#", "Java", "Ruby"]
+keywords: ["Chat XDK", "chat-xdk", "install", "encryption SDK", "X Chat", "WASM", "Python", "TypeScript", "Go", "Rust", "C#", "Java", "Ruby", "v0.8.0"]
 ---
 
 The **Chat XDK** handles key management, encryption, decryption, and signing for X Chat. It runs locally in your app and never sends your X API requests for you. Pair it with the [TypeScript](/xdks/typescript/overview), [Python](/xdks/python/overview), [Java](/xdks/java/overview), [C#](/xdks/csharp/overview), or [Ruby](/xdks/ruby/overview) XDK, or with any HTTP client that sends user-context OAuth requests to the X API.
 
 A single Rust core (`chat-xdk-core`) powers every binding. You get identical cryptography, validation rules, and error kinds across all seven languages.
 
+Connected-app mode (`clientAppId` on `setIdentity`), ready-to-post `requestBody` and `restConversationId`, `skippedConnectedApps`, and `GroupJoinRequestParams.token` were added in Chat XDK **v0.8.0**.
+
 For a full walkthrough that wires the Chat XDK to the X Chat API, see [Getting Started](/xchat/getting-started). For runnable sample bots in every language, see [chat-xdk examples](https://github.com/xdevplatform/chat-xdk/tree/main/examples).
+
+---
+
+## Core integration workflow
+
+Every binding follows the same sequence, using each language's naming convention (`camelCase` in JavaScript and Java, `snake_case` in Python, Rust, and Ruby, and `PascalCase` in Go and C#).
+
+For apps acting on behalf of a business or user, **connected-app mode is the default path**:
+
+1. Create a `Chat` instance and load the **app owner's** private keys with `importKeys` (or recover them through secure key backup). Never ask the business or user for their private keys or PIN.
+2. Call `setIdentity` once with the app owner's numeric `userId`, registered `signingKeyVersion`, and your X Developer App's numeric `clientAppId`.
+3. Register `resolvePublicKeys` (or call `addPublicKeys`) so the SDK fetches `GET /2/users/{id}/public_keys`, verifies signatures, and infers which 1:1 participant authorized your app.
+4. Decrypt 1:1 history with `decryptEvents` (or `decryptEventsAsync` in JavaScript and .NET) and live events with `decryptEvent`.
+5. Encrypt 1:1 messages, then post `requestBody` verbatim to `/2/chat/conversations/${restConversationId}/messages` using the business's OAuth token.
+
+If you instead operate an account you own directly (such as a business's own self-hosted server, a project-owned bot, or an on-device browser client), omit `clientAppId` on `setIdentity` and load that account's own keys. See [Setup and identity](/xchat/chat-xdk/setup-and-identity) to compare both paths.
 
 ---
 
@@ -17,9 +35,9 @@ For a full walkthrough that wires the Chat XDK to the X Chat API, see [Getting S
 
 | Language | Package | Import | Notes |
 |:---------|:--------|:-------|:------|
-| **TypeScript and JavaScript (browser)** | `@xdevplatform/chat-xdk` | `@xdevplatform/chat-xdk` | WebAssembly engine for browsers and Node 18+. Stores private keys in secure key backup and does not expose key export or import. |
-| **TypeScript and JavaScript (Node server)** | `@xdevplatform/chat-xdk-server` | `@xdevplatform/chat-xdk-server` | Same WebAssembly engine and API, plus `exportKeys` and `importKeys` for server secret stores. Resolves only under Node and must never be bundled into a browser app. |
-| **Python** | `chatxdk` | `chat_xdk` | Python 3.10+. Supports secure key backup and key blobs. |
+| **TypeScript and JavaScript (Node server)** | `@xdevplatform/chat-xdk-server` | `@xdevplatform/chat-xdk-server` | WebAssembly engine for Node 18+ servers. Includes `exportKeys` and `importKeys` for server secret stores. Resolves only under Node and must never be bundled into a browser app. |
+| **TypeScript and JavaScript (browser)** | `@xdevplatform/chat-xdk` | `@xdevplatform/chat-xdk` | Same WebAssembly engine for browsers and Node 18+. Stores private keys in secure key backup and does not expose key export or import. |
+| **Python** | `chatxdk` | `chat_xdk` | Python 3.10+. Supports key blobs and secure key backup. |
 | **Go** | `github.com/xdevplatform/chat-xdk/go/chatxdk` | `chatxdk` | Go 1.21+. Bundles prebuilt static libraries for macOS and Linux. |
 | **Rust** | `chat-xdk-core` | `chat_xdk_core` | Core crate exporting `ChatCore` and the async `Chat` wrapper. |
 | **C# and .NET** | `XDevPlatform.ChatXdk` | `ChatXdk` | .NET 8+ and .NET Framework 4.7.2+. Bundles native libraries for macOS, Linux, and Windows. |
@@ -30,7 +48,17 @@ For a full walkthrough that wires the Chat XDK to the X Chat API, see [Getting S
 
 ## Install the Chat XDK
 
+Install Chat XDK **v0.8.0** or later to use connected-app mode and `requestBody`.
+
 <Tabs>
+  <Tab title="TypeScript (Node server)">
+    ```bash
+    npm install @xdevplatform/chat-xdk-server
+    npm install juicebox-sdk   # optional peer dependency, needed only if you call setup(), unlock(), changePin(), or delete()
+    ```
+
+    Use this package on Node.js 18+ servers (including connected apps and bots) that load keys from a secret manager with `importKeys` and `exportKeys`. The package resolves only under the `node` export condition, so browser bundlers reject it instead of bundling it.
+  </Tab>
   <Tab title="TypeScript (browser)">
     ```bash
     npm install @xdevplatform/chat-xdk
@@ -38,14 +66,6 @@ For a full walkthrough that wires the Chat XDK to the X Chat API, see [Getting S
     ```
 
     The compiled WebAssembly binary ships inside the package, so no build step is needed. Requires a modern browser or Node.js 18+.
-  </Tab>
-  <Tab title="TypeScript (Node server)">
-    ```bash
-    npm install @xdevplatform/chat-xdk-server
-    npm install juicebox-sdk   # optional peer dependency, needed only if you call setup(), unlock(), changePin(), or delete()
-    ```
-
-    Use this package on Node.js 18+ servers that load keys from a secret manager with `importKeys` and `exportKeys`. The package resolves only under the `node` export condition, so browser bundlers reject it instead of bundling it.
   </Tab>
   <Tab title="Python">
     ```bash
@@ -71,8 +91,8 @@ For a full walkthrough that wires the Chat XDK to the X Chat API, see [Getting S
     ```toml
     [dependencies]
     # Use default-features = false for ChatCore (key blobs and all crypto without Juicebox).
-    # Pin a release tag in production, such as tag = "vX.Y.Z".
-    chat-xdk-core = { git = "https://github.com/xdevplatform/chat-xdk", default-features = false }
+    # Pin a release tag in production, such as tag = "v0.8.0".
+    chat-xdk-core = { git = "https://github.com/xdevplatform/chat-xdk", tag = "v0.8.0", default-features = false }
     ```
 
     `chat-xdk-core` depends on `thrift` 0.25 from crates.io. Enabling the default `juicebox` feature requires checking out `juicebox-systems/juicebox-sdk` alongside the repository.
@@ -95,8 +115,8 @@ For a full walkthrough that wires the Chat XDK to the X Chat API, see [Getting S
     <dependency>
       <groupId>com.x</groupId>
       <artifactId>chatxdk</artifactId>
-      <!-- Use the latest version from https://central.sonatype.com/artifact/com.x/chatxdk -->
-      <version>x.y.z</version>
+      <!-- Use 0.8.0 or later from https://central.sonatype.com/artifact/com.x/chatxdk -->
+      <version>0.8.0</version>
     </dependency>
     ```
 
@@ -119,18 +139,6 @@ For a full walkthrough that wires the Chat XDK to the X Chat API, see [Getting S
 
 ---
 
-## Core integration workflow
-
-Every binding follows the same sequence, using each language's naming convention (`camelCase` in JavaScript and Java, `snake_case` in Python, Rust, and Ruby, and `PascalCase` in Go and C#).
-
-1. Create a `Chat` instance and load keys through secure key backup or `importKeys`.
-2. Call `setIdentity` once with the account's user ID and registered `public_key_version`. If you are building a connected app that acts for a business, also pass `clientAppId`.
-3. Register `resolvePublicKeys` (or call `addPublicKeys`) so the SDK can verify signatures and wrap conversation keys.
-4. Decrypt history with `decryptEvents` (or `decryptEventsAsync` in JavaScript and .NET) and live events with `decryptEvent`.
-5. Encrypt messages or prepare signed actions, then post `requestBody` directly to the endpoint using `restConversationId` in the URL path.
-
----
-
 ## Outbound feature-switch request
 
 The JavaScript, Python, Go, .NET, JVM, and Ruby bindings make one anonymous background HTTP request to `GET https://api.x.com/2/chat/features`. The response tells the SDK whether to send messages in the v1 format or fall back to v0.
@@ -149,7 +157,10 @@ The Rust crate and C ABI never make network requests themselves. If you use Rust
 
 <CardGroup cols={2}>
   <Card title="Setup and identity" icon="key" href="/xchat/chat-xdk/setup-and-identity">
-    Create a Chat instance, manage keys, call setIdentity, and handle multi-user servers.
+    Create a Chat instance, configure connected-app mode or direct keys, call setIdentity, and handle multi-user servers.
+  </Card>
+  <Card title="Connected apps" icon="plug" href="/xchat/chat-xdk/connected-apps">
+    Act for a business in 1:1 conversations without holding the business's private keys or PIN.
   </Card>
   <Card title="Public keys" icon="address-book" href="/xchat/chat-xdk/public-keys">
     Compare the resolvePublicKeys hook with addPublicKeys and see what the SDK caches.
@@ -168,9 +179,6 @@ The Rust crate and C ABI never make network requests themselves. If you use Rust
   </Card>
   <Card title="Posting results to the API" icon="paper-plane" href="/xchat/chat-xdk/posting-to-the-api">
     Post requestBody with restConversationId or map individual fields to every X Chat endpoint.
-  </Card>
-  <Card title="Connected apps" icon="plug" href="/xchat/chat-xdk/connected-apps">
-    Act for a business in 1:1 conversations without holding the business's private keys or PIN.
   </Card>
   <Card title="Errors" icon="triangle-exclamation" href="/xchat/chat-xdk/errors">
     Handle error kinds across every binding, PIN guess limits, and permanent verification failures.
