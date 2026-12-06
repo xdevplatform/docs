@@ -1,0 +1,202 @@
+---
+title: "Sign read receipts, deletes, settings, and utilities"
+sidebarTitle: Read receipts and other actions
+description: "Prepare signed read receipts, message deletes, disappearing message timers, mute, archive, and screen-capture settings, plus low-level signing and utility helpers."
+keywords: ["prepareMarkConversationRead", "prepareMessageDelete", "prepareMessageTtlChange", "prepareConversationMute", "prepareConversationArchive", "prepareScreenCapture", "ChatXdkUtilities"]
+---
+
+Beyond encrypted messages and group changes, X Chat requires signed action payloads for read receipts, message deletes, and conversation settings. Each prepare method returns a `PreparedAction` with `actionSignatures`, `restConversationId`, and a ready-to-post `requestBody`.
+
+---
+
+## Mark a conversation read
+
+Call `prepareMarkConversationRead` (or `prepareMarkConversationReadAsync` in JavaScript and .NET) with `conversationId` and `seenUntilSequenceId` (the `sequence_id` of the newest event read). Optional `seenAtMsec` defaults to the current Unix epoch time in milliseconds.
+
+Post `readAction.requestBody` directly to `POST /2/chat/conversations/${readAction.restConversationId}/read`. Do not add top-level fields like `seen_until_sequence_id` to the HTTP body because the endpoint ignores them and reads the signed `action_signatures` instead.
+
+<Tabs>
+  <Tab title="TypeScript">
+    ```typescript
+    const readAction = await chat.prepareMarkConversationReadAsync({
+      conversationId,
+      seenUntilSequenceId: lastSequenceId,
+    });
+
+    await xApi.post(
+      `/2/chat/conversations/${readAction.restConversationId}/read`,
+      readAction.requestBody,
+    );
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    from chat_xdk import MarkConversationReadParams
+
+    read_action = chat.prepare_mark_conversation_read(
+        MarkConversationReadParams(conversation_id, last_sequence_id)
+    )
+
+    api.post(
+        f"/2/chat/conversations/{read_action['rest_conversation_id']}/read",
+        read_action["request_body"],
+    )
+    ```
+  </Tab>
+</Tabs>
+
+In connected-app mode, `prepareMarkConversationRead` (and `prepareMarkConversationReadAsync`) infers the 1:1 business participant and populates `connected_app_signature` alongside the top-level signature fields. Live backend acceptance of `connected_app_signature` on `POST /2/chat/conversations/{id}/read` is still being confirmed. See [Connected apps](/xchat/chat-xdk/connected-apps#supported-and-unsupported-actions) for current status.
+
+---
+
+## Delete messages
+
+Call `prepareMessageDelete` with `conversationId`, `sequenceIds` (a non-empty list of message sequence IDs), and `deleteForAll`:
+
+- Set `deleteForAll: true` to delete your own messages for all participants.
+- Set `deleteForAll: false` to delete messages from your own view only.
+
+No conversation key is needed because deletes are signed, not encrypted. Post `action.requestBody` to `POST /2/chat/conversations/${action.restConversationId}/messages/delete`.
+
+```typescript
+const del = chat.prepareMessageDelete({
+  conversationId,
+  sequenceIds: [messageSequenceId],
+  deleteForAll: true,
+});
+
+await xApi.post(
+  `/2/chat/conversations/${del.restConversationId}/messages/delete`,
+  del.requestBody,
+);
+```
+
+`prepareMessageDelete` is not supported in connected-app mode and throws `InvalidInput`.
+
+---
+
+## Manage conversation settings
+
+None of the conversation-settings prepare methods are supported in connected-app mode. Calling them on a session with `clientAppId` throws `InvalidInput`.
+
+| Method | Parameters | HTTP method and path | Notes |
+|:-------|:-----------|:---------------------|:------|
+| `prepareMessageTtlChange` | `conversationId`, `ttlMsec` (non-negative) | `PUT /2/chat/conversations/{restConversationId}/message_ttl` | `requestBody` sends `message_ttl_ms` as a string plus `action_signatures`. |
+| `prepareMessageTtlRemove` | `conversationId` | `POST /2/chat/conversations/{restConversationId}/message_ttl/remove` | Clears disappearing message timer. |
+| `prepareConversationMute` | `conversationId`, `muted` (`true` or `false`) | `POST /2/chat/conversations/{restConversationId}/mute` or `.../unmute` | Signed in the signer's self-conversation `{senderId}:{senderId}` naming the target in canonical colon form. |
+| `prepareConversationArchive` | `conversationId`, `archived` (`true` or `false`) | `POST /2/chat/conversations/{restConversationId}/archive` or `DELETE .../archive` | Works for 1:1 and group conversations. |
+| `prepareScreenCapture` | `conversationId`, `change` (`ScreenCaptureChange`) | `PUT /2/chat/conversations/{restConversationId}/screen_capture` | `change` is `BlockingEnabled`, `BlockingDisabled`, `DetectionEnabled`, or `DetectionDisabled` (`camelCase` in JS). |
+
+<Tabs>
+  <Tab title="TypeScript">
+    ```typescript
+    // Turn on 24-hour disappearing messages
+    const ttl = chat.prepareMessageTtlChange({ conversationId, ttlMsec: 86_400_000 });
+    await xApi.put(`/2/chat/conversations/${ttl.restConversationId}/message_ttl`, ttl.requestBody);
+
+    // Mute and unmute a conversation
+    const mute = chat.prepareConversationMute({ conversationId, muted: true });
+    await xApi.post(`/2/chat/conversations/${mute.restConversationId}/mute`, mute.requestBody);
+
+    // Archive a conversation
+    const archive = chat.prepareConversationArchive({ conversationId, archived: true });
+    await xApi.post(`/2/chat/conversations/${archive.restConversationId}/archive`, archive.requestBody);
+
+    // Enable screen-capture blocking
+    const sc = chat.prepareScreenCapture({ conversationId, change: "blockingEnabled" });
+    await xApi.put(`/2/chat/conversations/${sc.restConversationId}/screen_capture`, sc.requestBody);
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    from chat_xdk import (
+        ConversationArchiveParams,
+        ConversationMuteParams,
+        MessageTtlChangeParams,
+        ScreenCaptureChange,
+        ScreenCaptureParams,
+    )
+
+    ttl = chat.prepare_message_ttl_change(MessageTtlChangeParams(conversation_id, 86_400_000))
+    api.put(f"/2/chat/conversations/{ttl['rest_conversation_id']}/message_ttl", ttl["request_body"])
+
+    mute = chat.prepare_conversation_mute(ConversationMuteParams(conversation_id, True))
+    api.post(f"/2/chat/conversations/{mute['rest_conversation_id']}/mute", mute["request_body"])
+
+    archive = chat.prepare_conversation_archive(ConversationArchiveParams(conversation_id, True))
+    api.post(f"/2/chat/conversations/{archive['rest_conversation_id']}/archive", archive["request_body"])
+
+    sc = chat.prepare_screen_capture(
+        ScreenCaptureParams(conversation_id, ScreenCaptureChange.BLOCKING_ENABLED)
+    )
+    api.put(f"/2/chat/conversations/{sc['rest_conversation_id']}/screen_capture", sc["request_body"])
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Low-level signing helpers
+
+Most apps rely on the `encrypt_*` and `prepare_*` methods for signing. The SDK also exposes four low-level methods for custom checks:
+
+| Method | Purpose |
+|:-------|:--------|
+| `sign(data)` | Sign raw bytes with the loaded signing private key. |
+| `verify(publicKeyB64, signature, data)` | Verify an ECDSA signature against a base64 public key. |
+| `verifyKeyBinding(identityB64, signingB64, signatureB64)` | Verify that a fetched `signing_public_key` signed its `public_key` (`identity_public_key_signature`). |
+| `matchesRegisteredKey(publicKeyB64)` | Check whether the loaded identity key matches a `public_key` string returned by `GET /2/users/{id}/public_keys`. |
+
+---
+
+## Stateless utilities
+
+Encoding helpers, MIME sniffing, image dimension detection, and encrypted file-size calculation are exported as module-level functions in JavaScript, Python, Rust, Go, and Ruby, and as static methods on `ChatXdkUtilities` in C# and Java.
+
+| Function | Purpose |
+|:---------|:--------|
+| `bytesToBase64(bytes)` | Encode bytes as standard base64. |
+| `base64ToBytes(b64)` | Decode base64 to bytes. |
+| `bytesToHex(bytes)` | Encode bytes as lowercase hex. |
+| `hexToBytes(hex)` | Decode hex to bytes. |
+| `detectMimeType(bytes)` | Detect MIME type from file bytes (supports PNG, JPEG, GIF, WebP, BMP, TIFF, ICO, HEIC, AVIF, MP4, WebM, AVI, MOV, PDF, ZIP, MP3, WAV, OGG, and FLAC). |
+| `detectImageDimensions(bytes)` | Detect `{ width, height }` from PNG, JPEG, GIF, WebP, or BMP bytes. |
+| `encryptedFileSize(plaintextSize)` | Compute the exact encrypted byte length for `POST /2/chat/media/upload/initialize` without encrypting or holding a key. |
+
+Watch for binding-specific failure conventions when porting code:
+
+- On invalid base64 or hex input, Rust, Python, and JavaScript return `None` or `undefined`, Go returns a non-nil `error`, and C# and Java throw `ChatXdkException`.
+- On an unrecognized file format, `detectMimeType` returns `None`, `undefined`, or `null` in Rust, Python, JavaScript, C#, Java, and Ruby, while Go returns `("", nil)`.
+
+<Tabs>
+  <Tab title="TypeScript">
+    ```typescript
+    import {
+      bytesToBase64,
+      detectImageDimensions,
+      detectMimeType,
+      encryptedFileSize,
+    } from "@xdevplatform/chat-xdk";
+
+    const mime = detectMimeType(imageBytes);
+    const dims = detectImageDimensions(imageBytes);
+    const totalBytes = encryptedFileSize(imageBytes.byteLength);
+    const b64 = bytesToBase64(rawBytes);
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    from chat_xdk import (
+        bytes_to_base64,
+        detect_image_dimensions,
+        detect_mime_type,
+        encrypted_file_size,
+    )
+
+    mime = detect_mime_type(image_bytes)
+    dims = detect_image_dimensions(image_bytes)
+    total_bytes = encrypted_file_size(len(image_bytes))
+    b64 = bytes_to_base64(raw_bytes)
+    ```
+  </Tab>
+</Tabs>

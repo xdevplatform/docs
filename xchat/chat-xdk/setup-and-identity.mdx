@@ -1,0 +1,317 @@
+---
+title: "Set up the Chat XDK and session identity"
+sidebarTitle: Setup and identity
+description: "Create a Chat instance, choose between connected apps, secure key backup, and key blobs, register keys on first boot, and configure setIdentity."
+keywords: ["Chat XDK setup", "setIdentity", "Juicebox", "importKeys", "exportKeys", "generateKeypairs", "multi-user"]
+---
+
+Before encrypting or decrypting messages, you create a `Chat` instance, load private keys, and call `setIdentity` once for the session.
+
+---
+
+## Choose a key model
+
+Pick the key model that matches who owns the account you are operating.
+
+| Scenario | Recommended model | Tradeoff |
+|:---------|:------------------|:---------|
+| **App acting for a business or user** | [Connected app](/xchat/chat-xdk/connected-apps) (`clientAppId` on `setIdentity`) using the app owner's keys | You never ask the business or user for a PIN or private key, and revoking OAuth stops access cleanly. Supports non-self 1:1 conversations only. |
+| **User-facing web or native chat UI** | Secure key backup (`setup` and `unlock`) on the user's device | Private keys stay on the device and never touch your server. The user unlocks with their PIN after a reload or on a new device. |
+| **Account or bot you own directly** | Exported key blob (`exportKeys` and `importKeys`) stored in a secret manager or HSM | No backup-realm round trip on startup and works cleanly on serverless workers. You are responsible for protecting and rotating the stored blob. |
+
+For full security guidance on keys and PINs, see [Handling private keys](/xchat/handling-private-keys).
+
+---
+
+## Create a Chat instance
+
+Every binding accepts an optional secure key backup configuration (`juicebox_config`) when you create a `Chat` instance. If you do not pass one, all local cryptography works, and `setup`, `unlock`, `changePin`, and `delete` fail with `InvalidState` until you call `updateConfig`.
+
+The configuration JSON accepts three shapes, checked in this order:
+
+1. **Direct SDK config** with `sdk_config`, `tokens`, and optional `max_guess_count` (defaults to 20).
+2. **X API `juicebox_config` object** from `GET /2/users/{id}/public_keys` (recommended). Pass the JSON object verbatim so `key_store_token_map_json`, `max_guess_count`, and `token_map` stay intact.
+3. **Bare `token_map` array** without `key_store_token_map_json`. Avoid this shape with the X API because it cannot include realm public keys.
+
+In JavaScript and TypeScript, realm auth tokens always come from the `getAuthToken` callback rather than from `token_map`. If you create a `ServerChat` from `@xdevplatform/chat-xdk-server` without `getAuthToken`, the SDK loads no `juicebox-sdk` and works directly with `importKeys`.
+
+---
+
+## Load existing keys and set identity
+
+Call `setIdentity` once after loading keys. Pass the account's numeric user ID and the `public_key_version` string returned by `GET /2/users/{id}/public_keys` (or `POST /2/users/{id}/public_keys`). Every later encrypt and prepare call defaults its sender ID and signing-key version to this session identity.
+
+Passing `signingKeyVersion` on `importKeys` or `setIdentity` also tells the SDK which version of your registered public key to match when unwrapping incoming conversation keys.
+
+<Tabs>
+  <Tab title="TypeScript (Node server)">
+    ```typescript
+    import { createChat } from "@xdevplatform/chat-xdk-server";
+
+    const chat = await createChat();
+    chat.importKeys({
+      keys: privateKeyBytes,
+      signingKeyVersion,
+    });
+    chat.setIdentity({
+      userId: myUserId,
+      signingKeyVersion,
+    });
+    // Zero your own copy of the key bytes once imported.
+    privateKeyBytes.fill(0);
+    ```
+  </Tab>
+  <Tab title="TypeScript (browser)">
+    ```typescript
+    import { createChat } from "@xdevplatform/chat-xdk";
+
+    const chat = await createChat({
+      juiceboxConfig: JSON.stringify(record.juicebox_config),
+      getAuthToken: async (realmId) => await fetchRealmToken(realmId),
+    });
+    await chat.unlock(pinBytes);
+    pinBytes.fill(0);
+
+    chat.setIdentity({
+      userId: myUserId,
+      signingKeyVersion,
+    });
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    from chat_xdk import Chat, ImportKeysParams, SetIdentityParams
+
+    # Key blob on a server or bot
+    chat = Chat()
+    chat.import_keys(ImportKeysParams(private_key_bytes, signing_key_version=signing_key_version))
+    chat.set_identity(SetIdentityParams(my_user_id, signing_key_version))
+
+    # Or recover from secure key backup
+    # chat = Chat(juicebox_config_json)
+    # chat.unlock(pin)
+    # chat.set_identity(SetIdentityParams(my_user_id, signing_key_version))
+    ```
+  </Tab>
+  <Tab title="Go">
+    ```go
+    chat := chatxdk.New()
+    defer chat.Close()
+
+    if err := chat.ImportKeys(chatxdk.ImportKeysParams{
+        Keys:              privateKeyBytes,
+        SigningKeyVersion: signingKeyVersion,
+    }); err != nil {
+        log.Fatal(err)
+    }
+    if err := chat.SetIdentity(chatxdk.SetIdentityParams{
+        UserID:            myUserID,
+        SigningKeyVersion: signingKeyVersion,
+    }); err != nil {
+        log.Fatal(err)
+    }
+    ```
+  </Tab>
+  <Tab title="Rust">
+    ```rust
+    use chat_xdk_core::{ChatCore, ImportKeysParams, SetIdentityParams};
+
+    let chat = ChatCore::new();
+    chat.import_keys(
+        &ImportKeysParams::new(private_key_bytes)
+            .with_signing_key_version(signing_key_version),
+    )?;
+    chat.set_identity(&SetIdentityParams::new(my_user_id, signing_key_version))?;
+    ```
+  </Tab>
+  <Tab title="C#">
+    ```csharp
+    using ChatXdk;
+
+    using var chat = new Chat();
+    chat.ImportKeys(new ImportKeysParams(privateKeyBytes)
+    {
+        SigningKeyVersion = signingKeyVersion,
+    });
+    chat.SetIdentity(new SetIdentityParams(myUserId, signingKeyVersion));
+    ```
+  </Tab>
+  <Tab title="Java">
+    ```java
+    import com.x.chatxdk.Chat;
+    import com.x.chatxdk.Types.ImportKeysParams;
+    import com.x.chatxdk.Types.SetIdentityParams;
+
+    try (Chat chat = new Chat()) {
+        chat.importKeys(new ImportKeysParams(privateKeyBytes, signingKeyVersion));
+        chat.setIdentity(new SetIdentityParams(myUserId, signingKeyVersion));
+    }
+    ```
+  </Tab>
+  <Tab title="Ruby">
+    ```ruby
+    require "chat_xdk"
+
+    ChatXdk::Chat.open do |chat|
+      chat.import_keys(
+        ChatXdk::ImportKeysParams.new(
+          keys: private_key_bytes,
+          signing_key_version: signing_key_version
+        )
+      )
+      chat.set_identity(
+        ChatXdk::SetIdentityParams.new(
+          user_id: my_user_id,
+          signing_key_version: signing_key_version
+        )
+      )
+    end
+    ```
+  </Tab>
+</Tabs>
+
+### Session-wide scope and connected-app mode
+
+`SetIdentityParams` also accepts an optional `clientAppId` (`client_app_id` in Python, Rust, and Ruby, `ClientAppID` in Go, `ClientAppId` in C#). Setting it puts the entire `Chat` session into connected-app mode, where `userId` and `signingKeyVersion` belong to the app owner rather than the business.
+
+Because connected-app mode applies to the whole session, create a separate `Chat` instance without `clientAppId` if the app owner also sends direct messages as itself or runs group and key-change actions. See [Connected apps](/xchat/chat-xdk/connected-apps) for full details.
+
+---
+
+## First-time key registration
+
+<Warning>
+Check `GET /2/users/{id}/public_keys` before generating keys. Calling `generateKeypairs` and `POST /2/users/{id}/public_keys` on an account that already uses X Chat replaces its cryptographic identity and makes messages encrypted under the old keys unreadable.
+</Warning>
+
+If an account has no registered public keys yet, follow this sequence:
+
+1. Create a `Chat` instance without a `juiceboxConfig` (X creates the account's `juicebox_config` when you register the public key).
+2. Call `generateKeypairs()` to create fresh identity and signing keypairs and get a `PublicKeyRegistrationPayload`.
+3. Post the registration payload to `POST /2/users/{id}/public_keys` and save the `public_key_version` returned by the API.
+4. Store the private keys. For secure key backup, fetch `juicebox_config` from `GET /2/users/{id}/public_keys`, pass it to `updateConfig`, and call `setup(pin)`. For a bot or server you own, call `exportKeys()` and store the bytes in your secret manager.
+5. Call `setIdentity` with the user ID and the registered `public_key_version`.
+
+<Tabs>
+  <Tab title="TypeScript (browser)">
+    ```typescript
+    import { createChat } from "@xdevplatform/chat-xdk";
+
+    const chat = await createChat({
+      getAuthToken: async (realmId) => await fetchRealmToken(realmId),
+    });
+
+    const registration = chat.generateKeypairs();
+    // POST registration to POST /2/users/{id}/public_keys,
+    // then fetch GET /2/users/{id}/public_keys to get public_key_version and juicebox_config.
+    chat.updateConfig(JSON.stringify(record.juicebox_config));
+    await chat.setup(pinBytes);
+    pinBytes.fill(0);
+
+    chat.setIdentity({
+      userId: myUserId,
+      signingKeyVersion: String(record.public_key_version),
+    });
+    ```
+  </Tab>
+  <Tab title="TypeScript (Node server)">
+    ```typescript
+    import { createChat } from "@xdevplatform/chat-xdk-server";
+
+    const chat = await createChat();
+    const registration = chat.generateKeypairs();
+    // POST registration to POST /2/users/{id}/public_keys and read public_key_version.
+
+    const exported = chat.exportKeys();
+    await secretStore.put("chat-keys", exported);
+    exported.fill(0);
+
+    chat.setIdentity({
+      userId: myUserId,
+      signingKeyVersion,
+    });
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    from chat_xdk import Chat, SetIdentityParams
+
+    chat = Chat()
+    registration = chat.generate_keypairs()
+    # POST registration to POST /2/users/{id}/public_keys and read public_key_version.
+
+    exported = chat.export_keys()  # mutable bytearray so you can zero it after storing
+    secret_store.put("chat-keys", bytes(exported))
+    exported[:] = b"\x00" * len(exported)
+
+    chat.set_identity(SetIdentityParams(my_user_id, signing_key_version))
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Key storage methods
+
+### Secure key backup
+
+Every binding exposes the same secure key backup lifecycle methods:
+
+| Method | Purpose |
+|:-------|:--------|
+| `setup(pin)` | Store generated private keys in secure key backup and return `PublicKeys`. |
+| `unlock(pin)` | Recover private keys from secure key backup into memory. |
+| `changePin(oldPin, newPin)` | Unlock with the old PIN and re-encrypt backup shares under a new PIN. |
+| `delete()` | Delete the stored backup shares from the realms. |
+| `updateConfig(configJson)` | Set or replace the backup configuration (for first boot or refreshed tokens). |
+| `lock()` | Clear loaded private keys from memory without freeing the instance. |
+| `isUnlocked()` | Return `true` when private keys are loaded in memory (`unlocked?` in Ruby, `IsUnlocked` in C#). |
+| `hasIdentityKey()` | Return `true` when an identity private key is loaded (`has_identity_key?` in Ruby, `HasIdentityKey` in C#). |
+
+Python, Java, and C# also expose async variants (`setup_async`, `unlock_async`, `change_pin_async`, `delete_async` in Python, and `setupAsync`, `unlockAsync`, `changePinAsync`, `deleteAsync` in Java and C#).
+
+Keep these rules in mind when using secure key backup:
+
+- **PIN strength rules:** `setup` and `changePin` require at least 4 characters and reject a single repeated character or a sequential digit run. `unlock` does not validate PIN strength so older registrations remain recoverable.
+- **Pass byte arrays when possible:** Pass `Uint8Array` in JavaScript, `bytearray` in Python, or `byte[]` in Go, C#, and Java so you can overwrite the PIN buffer immediately after calling `unlock` or `setup`.
+- **Never auto-retry a wrong PIN:** A wrong PIN fails with `InvalidPin` and reports `guessesRemaining`. The wrong-guess budget is hardware-enforced and cannot be reset. Stop after one failure and prompt the user.
+- **Do not unlock per request:** Backup realms enforce an IP-based edge rate limit (about 30 unlocks per minute per egress IP). Unlock once and reuse the `Chat` instance in memory.
+
+### Key blobs (`exportKeys` and `importKeys`)
+
+`exportKeys` returns an opaque, unencrypted byte serialization of the loaded private keys. `importKeys` loads that exact blob back into a `Chat` instance.
+
+- Browser `@xdevplatform/chat-xdk` intentionally omits `exportKeys` and `importKeys` so page scripts cannot extract private keys from WebAssembly memory.
+- Node servers use `@xdevplatform/chat-xdk-server`. Python, Go, Rust, C#, Java, and Ruby include `export_keys` and `import_keys` in their standard packages.
+- You cannot construct the blob from raw or PEM-encoded keys. Always generate keys with `generateKeypairs` or unlock them from secure key backup, then export with `exportKeys`.
+- Treat exported bytes like a root password. Store them only in a secret manager or HSM, never log them, and overwrite your local buffer after storing or importing.
+
+---
+
+## Inspect and match local public keys
+
+Use these helpers to inspect the loaded keypair or confirm which server record matches the keys currently in memory:
+
+- **`getPublicKeys()`** returns `{ identity, signing }` as raw base64 public keys.
+- **`getPublicKeyFingerprint()`** returns the 43-character URL-safe base64 SHA-256 fingerprint of the SPKI identity public key for out-of-band verification.
+- **`matchesRegisteredKey(publicKeyB64)`** (`matches_registered_key?` in Ruby) returns `true` when the loaded identity key matches a `public_key` value returned by `GET /2/users/{id}/public_keys`. Use it instead of string equality because the API returns DER SPKI bytes while `getPublicKeys().identity` returns raw key bytes.
+
+---
+
+## Multi-user servers and cleanup
+
+If your server handles multiple signed-in accounts, keep **one `Chat` instance per account** for the life of the session. Never create one `Chat` per conversation. A single `Chat` already isolates conversation keys and verified versions by conversation ID, and creating a new `Chat` per conversation discards all cached keys and public-key state.
+
+Share one `resolvePublicKeys` function backed by a process-wide TTL cache across all `Chat` instances so lookups for the same user cost one API call. See [Public keys](/xchat/chat-xdk/public-keys#share-a-public-key-cache-across-users) for the full pattern.
+
+When an account signs out or a worker shuts down, clear key material and release native memory:
+
+| Binding | Cleanup call |
+|:--------|:-------------|
+| TypeScript and JavaScript | `chat.free()` (calls `lock()` and frees WASM memory, and the instance must not be reused afterwards) |
+| Python | `chat.lock()` then drop references |
+| Go | `defer chat.Close()` |
+| Rust | `chat.lock()` then drop (keys also zeroize on drop) |
+| C# | `using var chat = new Chat();` or `chat.Dispose()` |
+| Java | `try (Chat chat = new Chat()) { ... }` or `chat.close()` |
+| Ruby | `ChatXdk::Chat.open` with a block, or `chat.close` |

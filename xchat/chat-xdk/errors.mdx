@@ -1,0 +1,182 @@
+---
+title: "Handle Chat XDK errors and diagnostics"
+sidebarTitle: Errors
+description: "Reference for Chat XDK error kinds across all bindings, PIN guess counts, batch decryption diagnostics, connected-app errors, and permanent verification failures."
+keywords: ["ChatXdkError", "ErrorKind", "InvalidPinError", "guessesRemaining", "unverifiedKeyChanges", "undecryptableKeyChanges", "Chat XDK errors"]
+---
+
+Every failure in the Chat XDK is assigned a structured error kind by the Rust core and surfaced in each language's native error idiom.
+
+---
+
+## Error kinds across bindings
+
+| Error kind | Meaning | Rust `ErrorKind` | Python exception (`ChatXdkError`) | Ruby exception (`ChatXdk::*`) | JS `ChatXdkError.kind` | Go `chatxdk.ErrorKind` | C# `ChatXdkErrorKind` and Java `ChatXdkException.Kind` | C ABI `kind` |
+|:-----------|:--------|:-----------------|:----------------------------------|:------------------------------|:-----------------------|:-----------------------|:------------------------------------------------------|:-------------|
+| **Invalid input** | A parameter is missing, malformed, or disallowed (including unsupported actions in connected-app mode). | `InvalidInput` | `InvalidInputError` | `InvalidInputError` (`:invalid_input`) | `invalidInput` | `ErrorKindInvalidInput` | `InvalidInput` and `INVALID_INPUT` | `invalid_input` |
+| **Invalid state** | Required session state is missing, such as locked keys, unset `setIdentity`, missing cached key, or missing Juicebox config. | `InvalidState` | `InvalidStateError` | `InvalidStateError` (`:invalid_state`) | `invalidState` | `ErrorKindInvalidState` | `InvalidState` and `INVALID_STATE` | `invalid_state` |
+| **Parse** | An event or wire payload is malformed. | `Parse` | `ParseError` | `ParseError` (`:parse`) | `parse` | `ErrorKindParse` | `Parse` and `PARSE` | `parse` |
+| **Decryption** | Ciphertext failed to decrypt or no matching conversation key was available. | `Decryption` | `DecryptionError` | `DecryptionError` (`:decryption`) | `decryption` | `ErrorKindDecryption` | `Decryption` and `DECRYPTION` | `decryption` |
+| **Verification** | A signature failed verification or could not be verified while `rejectUnverified` is `true`. | `Verification` | `VerificationError` | `VerificationError` (`:verification`) | `verification` | `ErrorKindVerification` | `Verification` and `VERIFICATION` | `verification` |
+| **Invalid PIN** | Secure key backup rejected the PIN. Carries `guessesRemaining` when available. | `InvalidPin` | `InvalidPinError` | `InvalidPinError` (`:invalid_pin`) | `invalidPin` | `ErrorKindInvalidPin` | `InvalidPin` and `INVALID_PIN` | `invalid_pin` |
+| **Juicebox** | Another secure key backup failure (such as realm rate limits or network errors). | `Juicebox` | `JuiceboxError` | `JuiceboxError` (`:juicebox`) | `juicebox` | `ErrorKindJuicebox` | `Juicebox` and `JUICEBOX` | `juicebox` |
+| **Internal** | An unexpected failure inside the SDK. | `Internal` | `ChatXdkError` | `Error` (`:internal`) | `internal` | `ErrorKindInternal` | `Internal` and `INTERNAL` | `internal` |
+
+In Python, `ChatXdkError` subclasses `ValueError`, and missing or wrong-type arguments raise `TypeError`.
+
+---
+
+## Inspect error kind and `guessesRemaining`
+
+When `unlock` or `changePin` fails with `InvalidPin`, check `guessesRemaining`. A value of `0` means the hardware-enforced guess budget is exhausted and the backup shares were deleted. Never auto-retry a failed PIN.
+
+<Tabs>
+  <Tab title="TypeScript">
+    ```typescript
+    import { ChatXdkError } from "@xdevplatform/chat-xdk";
+
+    try {
+      await chat.unlock(pinBytes);
+    } catch (err) {
+      if (err instanceof ChatXdkError && err.kind === "invalidPin") {
+        console.error("Wrong PIN. Guesses remaining:", err.guessesRemaining);
+      } else {
+        throw err;
+      }
+    }
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    from chat_xdk import ChatXdkError, InvalidPinError
+
+    try:
+        chat.unlock(pin)
+    except InvalidPinError as err:
+        print("Wrong PIN. Guesses remaining:", err.guesses_remaining)
+    except ChatXdkError as err:
+        print(err.kind, err)
+    ```
+  </Tab>
+  <Tab title="Go">
+    ```go
+    var sdkErr *chatxdk.Error
+    if errors.As(err, &sdkErr) && sdkErr.Kind == chatxdk.ErrorKindInvalidPin {
+        fmt.Println("Wrong PIN. Guesses remaining:", sdkErr.GuessesRemaining)
+    }
+    ```
+  </Tab>
+  <Tab title="Rust">
+    ```rust
+    if let Err(err) = chat.unlock(pin_bytes).await {
+        if err.kind() == ErrorKind::InvalidPin {
+            eprintln!("Wrong PIN. Guesses remaining: {:?}", err.guesses_remaining());
+        }
+    }
+    ```
+  </Tab>
+  <Tab title="C#">
+    ```csharp
+    try
+    {
+        await chat.UnlockAsync(pinBytes);
+    }
+    catch (ChatXdkException ex) when (ex.Kind == ChatXdkErrorKind.InvalidPin)
+    {
+        Console.WriteLine($"Wrong PIN. Guesses remaining: {ex.GuessesRemaining}");
+    }
+    ```
+  </Tab>
+  <Tab title="Java">
+    ```java
+    try {
+        chat.unlock(pinBytes);
+    } catch (ChatXdkException ex) {
+        if (ex.getKind() == ChatXdkException.Kind.INVALID_PIN) {
+            System.err.println("Wrong PIN. Guesses remaining: " + ex.getGuessesRemaining());
+        }
+    }
+    ```
+  </Tab>
+  <Tab title="Ruby">
+    ```ruby
+    begin
+      chat.unlock(pin)
+    rescue ChatXdk::InvalidPinError => e
+      warn "Wrong PIN. Guesses remaining: #{e.guesses_remaining}"
+    rescue ChatXdk::Error => e
+      warn "#{e.kind}: #{e.message}"
+    end
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Batch decryption diagnostics
+
+`decryptEvents` (and `decryptEventsAsync`) throws only on invalid parameters. Per-event failures are collected in five maps on `DecryptEventsResult`, keyed by event index (or signing-key index) as a string:
+
+| Field | Keyed by | What it reports |
+|:------|:---------|:----------------|
+| `errors` | Event index | Every event left out of `events`, with an error message. |
+| `unverifiedKeyChanges` | Event index | Key changes whose key this chat decrypted, but whose signature failed verification (`reason`, `keyDropped`, `conversationId`, `conversationKeyVersion`, `senderId`, `publicKeyVersion`). |
+| `undecryptableKeyChanges` | Event index | Key changes whose key this chat could not decrypt (`reason`, `conversationId`, `conversationKeyVersion`, `senderId`). |
+| `rejectedSigningKeys` | Signing-key index | Signing keys ignored because `identity_public_key_signature` did not verify (`userId`, `publicKeyVersion`). |
+| `missingSigningKeys` | Event index | Signed events whose sender's signing key was absent (`userId`, `publicKeyVersion`). Pass the result to `missingPublicKeys(result)` to get the deduplicated user IDs to fetch. |
+
+### `unverifiedKeyChanges` reasons
+
+| Reason (JS camelCase in parentheses) | Cause and action |
+|:-------------------------------------|:-----------------|
+| `MissingSigningKey` (`missingSigningKey`) | The signer's key at `publicKeyVersion` was not loaded. Fetch their public keys with `GET /2/users/{id}/public_keys` and decrypt again (or register `resolvePublicKeys`). |
+| `RejectedSigningKey` (`rejectedSigningKey`) | The key was passed, but its identity key binding failed. Check your field mapping. Do not trust forged keys. |
+| `InvalidSignature` (`invalidSignature`) | The signature did not verify against the sender's signing key. Confirm you mapped the right user's keys. Retrying with the same keys does not change the result. |
+| `Unverifiable` (`unverifiable`) | The key change has no signature, an unsupported version, or a version below 6. Retrying does not change the result. |
+
+### `undecryptableKeyChanges` reasons
+
+| Reason (JS camelCase in parentheses) | Cause and action |
+|:-------------------------------------|:-----------------|
+| `Locked` (`locked`) | No identity private key is loaded. Unlock or import keys and decrypt again. |
+| `NotARecipient` (`notARecipient`) | The key change holds no copy for your account (normal for history before you joined a group). Permanent. |
+| `OtherKeyVersion` (`otherKeyVersion`) | The key change targeted a different `public_key_version` of your account. Verify the version passed to `setIdentity` or `importKeys`. If correct, the history belongs to an older key registration. |
+| `DecryptionFailed` (`decryptionFailed`) | The loaded private key does not match the registered key at that version. Load the matching private keys. |
+
+---
+
+## Fixable vs permanent errors
+
+Before treating a decryption or verification error as permanent, rule out missing inputs:
+
+- **Missing `meta.conversation_key_events`:** Always concatenate `meta.conversation_key_events` and `data[].encoded_event` when calling `decryptEvents`.
+- **Missing signer public keys:** Add the missing users via `addPublicKeys` (or use `resolvePublicKeys` with `*Async` methods) and retry.
+- **Wrong local key version:** Confirm `signingKeyVersion` in `setIdentity` matches the `public_key_version` of the loaded keypair (`matchesRegisteredKey`).
+
+Signatures are immutable and verified by rebuilding the signed payload from the event itself. Errors such as `ECDSA mismatch`, an unsigned event, or a `NotARecipient` key change are **permanent**. No retry or key refresh will heal them. Treat those events as tombstones. Rotating the conversation key starts a clean, verifiable history for future messages.
+
+Note also that `decryptEvent` throws `InvalidInput` when handed a `for_key_rotation` title or description re-encryption event produced during a group member removal. Catch and skip those events in single-event loops.
+
+---
+
+## Connected-app mode errors
+
+All connected-app validation failures raise `InvalidInput` (except an unset session identity, which raises `InvalidState`):
+
+| Condition | What the SDK reports | Fix |
+|:----------|:---------------------|:----|
+| Missing participant public keys (sync call, or hook returned nothing) | `Missing public keys for participant(s) ... in connected-app mode` | Preload both participants with `addPublicKeys` or use an `*Async` method with `resolvePublicKeys`. |
+| Neither participant authorizes the app | `Neither participant in conversation '...' authorizes connected app '...' for owner '...'` | Confirm the business authorized your app with DM scopes and re-fetch public keys. |
+| Both participants authorize the app | `Both participants ('...' and '...') authorize connected app '...': pass sender_id to choose which account to send as` | Pass explicit `senderId` for the business you are acting on behalf of. |
+| Explicit `senderId` is the app owner, not a participant, or does not authorize the app | Rejects with `InvalidInput` naming `sender_id` | Omit `senderId` for normal 1:1s, or pass the authorizing business's user ID. |
+| Bare user ID instead of a 1:1 pair | `conversation_id '...' must be a 1:1 pair ('userA:userB' or 'userA-userB') in connected-app mode` | Pass both participant IDs (`customerId:businessId` or `customerId-businessId`). |
+| Group conversation or self-DM | Rejects with `InvalidInput` stating connected-app mode supports non-self 1:1 conversations only | Use a non-connected-app `Chat` session for groups and self-DMs. |
+| Unsupported prepare action (`prepareMessageDelete`, key-change prepares, group or settings prepares) | `<action> is not supported in connected-app mode: use a separate Chat session without client_app_id for direct actions` | Use a separate `Chat` instance without `clientAppId` for direct actions as the app owner. |
+
+---
+
+## Media file errors
+
+- `encryptFileWithKey` and `decryptFileWithKey` fail with `InvalidInput` if `key` is not 32 bytes, and `decryptFileWithKey` fails with `Decryption` if the bytes are corrupted, truncated, or encrypted under another key.
+- `encryptFile` and `decryptFile` fail if `mediaHashKey` is empty or does not appear in `eventB64`, if `eventB64` is not a message with attachments, or if the message's conversation key version is missing from `conversationKeys` and the cache.
+- On `fileDecryptor`, `finish()` fails if the stream was truncated before its final frame.
