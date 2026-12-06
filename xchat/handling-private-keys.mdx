@@ -55,6 +55,7 @@ If your app requests DM-related OAuth scopes (`dm.read`, `dm.write`, and related
 
 | App type | Recommended key path | Do not |
 |:---------|:---------------------|:-------|
+| **Enterprise B2B platform (1:1 customer care, CRM, social management)** | **Connected apps (`chat-xdk` v0.8.0+):** single app-owner key blob in a **secret manager** or HSM; customers connect via OAuth (`dm.read` + `dm.write` or OAuth 1.0a DM permission) | Collect customer PINs or customer private keys; overwrite existing customer keys |
 | **User-facing web UI** | Browser [WASM Chat XDK](/xchat/building-ui-apps-with-wasm) + `setup` / `unlock` (secure key backup) | Send PIN or private keys to your servers; store raw key blobs in `localStorage` |
 | **Native mobile / desktop client** | Chat XDK on device + secure key backup or OS keystore-backed blob | Sync unencrypted key blobs to your cloud |
 | **Bot / automation on your infrastructure** | `export_keys` blob in a **secret manager** or HSM; load with `import_keys` | Commit blobs to git; log them; embed in client-side JS |
@@ -92,16 +93,29 @@ Client apps should prefer **secure key backup**. Servers and bots often use an e
 
 ---
 
-## B2B / multi-tenant key custody
+## Enterprise connected apps and B2B key custody
 
-Do **not** collect encryption PINs or private keys from consumer end users. For **business-to-business platforms** (customer care, social media management, archiving, automation) that must operate messaging on behalf of business accounts also used in the official X app, server-side key custody is supported **only with explicit X partner approval** (contact your X account representative) and all of the following:
+Do **not** collect encryption PINs or private keys from consumer end users.
+
+### Preferred path for Enterprise platforms: Connected apps (1:1 conversations)
+
+For **Enterprise business-to-business platforms** (customer care, social media management, CRM, automation) operating 1:1 X Chat messaging on behalf of business accounts, use **connected apps** (`chat-xdk` **v0.8.0+** — see [Connected apps and key custody](/xchat/migrate-from-legacy-dms#4-connected-apps-and-key-custody)):
+
+- **No customer PINs or customer private keys:** Your backend holds a single X Chat key pair belonging to **your own app-owner X account** in a KMS / HSM / Secrets Manager.
+- **OAuth-only onboarding:** Customers authorize your app with `dm.read` + `dm.write` (or OAuth 1.0a **"Read, Write and Direct Messages"**). Customers whose accounts do not yet have X Chat initialized only need to open X Chat on X and create a PIN once (never shared with you).
+- **Automatic exclusion on disconnect:** Revoking OAuth removes your app from `connected_apps`, and the next conversation key rotation excludes your app for future messages without requiring the customer to run **Reset Chat**.
+- **Scope:** Non-self 1:1 conversations only (group conversations and self-DMs do not include connected apps).
+
+### Direct customer key custody (outside connected apps)
+
+If an integration stores *another account's* private keys directly (outside Enterprise connected apps), it is supported **only with explicit X partner approval** (contact your X account representative) and all of the following:
 
 - **Business customers only:** Customers are businesses/organizations, not consumers; keys are used strictly for that business's own X Chat identity and conversations.
 - **Knowing consent & disclosure:** The business knowingly provides key material (one-time PIN unlock to export the key blob, then immediately discard the PIN) and is explicitly told that encryption keys are separate from OAuth — revoking OAuth does **not** revoke previously shared keys.
 - **Contract / DPA coverage:** Covers key custody, KMS/HSM encryption at rest, least-privilege access, audited reads, breach notification, and deletion/return on termination.
 - **One secret per tenant:** Store one key blob per account (`user_id` + `public_key_version`) in a managed KMS/HSM/Secrets Manager with isolated decrypt workers; never pool tenant keys or store the PIN.
 
-### Key lifecycle events to handle
+### Key lifecycle events (direct key custody)
 
 | Event | What happens | Required action |
 |:------|:-------------|:----------------|
