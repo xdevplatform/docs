@@ -15,7 +15,7 @@ A **connected app** lets your platform read and send 1:1 X Chat messages for a b
 2. The business authorizes your app through OAuth with DM access (`dm.read` and `dm.write`).
 3. X automatically includes your connected app in `GET /2/users/{id}/public_keys` under `connected_apps` for that business.
 4. When any client starts or rotates a non-self 1:1 conversation with the business, the Chat XDK automatically wraps a copy of the conversation key to your connected app and includes `connected_app_conversation_keys` in `requestBody`.
-5. Your app decrypts the business's 1:1 messages with the app owner's identity key and signs outbound messages and read receipts as the connected app, posting them to the X API with the business's OAuth token.
+5. Your app decrypts the business's 1:1 messages with the app owner's identity key and signs outbound 1:1 messages as the connected app, posting them to the X API with the business's OAuth token.
 6. If the business revokes OAuth access, X removes your app from `connected_apps` and stops your API tokens. The business never shared its root private keys or PIN.
 
 Connected apps apply only to **non-self 1:1 conversations**. Group conversations and self-DMs never include connected apps.
@@ -229,9 +229,9 @@ for (const item of events) {
 }
 ```
 
-### 3. Send a message or read receipt as the business
+### 3. Send a message as the business
 
-Call `encryptMessageAsync` (or any other message encrypt method) or `prepareMarkConversationReadAsync` on `appChat` and post `requestBody` with the **business's OAuth token**.
+Call `encryptMessageAsync` (or any other message encrypt method) on `appChat` and post `requestBody` with the **business's OAuth token**.
 
 ```typescript
 const conversationId = `${customerId}:${businessId}`;
@@ -245,17 +245,20 @@ await xApiAsBusiness.post(
   `/2/chat/conversations/${payload.restConversationId}/messages`,
   payload.requestBody,
 );
+```
 
-// Mark the conversation read on behalf of the business.
+To build a read-receipt payload in connected-app mode, call `prepareMarkConversationReadAsync` (or `prepareMarkConversationRead` with preloaded public keys):
+
+```typescript
 const readAction = await appChat.prepareMarkConversationReadAsync({
   conversationId,
   seenUntilSequenceId: lastSequenceId,
 });
-await xApiAsBusiness.post(
-  `/2/chat/conversations/${readAction.restConversationId}/read`,
-  readAction.requestBody,
-);
 ```
+
+<Note>
+In connected-app mode, `prepareMarkConversationRead` populates `connected_app_signature` alongside the top-level signature fields and verifies locally on decrypt. Live backend acceptance of `connected_app_signature` on `POST /2/chat/conversations/{id}/read` is not verified yet.
+</Note>
 
 ### 4. Recipients verify with no extra code
 
@@ -277,7 +280,7 @@ const event = customerChat.decryptEvent({ eventB64 });
 | **Decrypting 1:1 history and live events** (`decryptEvents`, `decryptEventsAsync`, `decryptEvent`, `decryptFile`, `fileDecryptor`, `addConversationKeys`) | Supported. |
 | **Sending 1:1 messages** (`encryptMessage`, `encryptReply`, `encryptForward`, `encryptAddReaction`, `encryptRemoveReaction`, `encryptEdit`, plus `*Async` and `encryptFile`, `fileEncryptor`) | Supported for non-self 1:1 conversations. Rejects groups, self-DMs, and bare user IDs. |
 | **Recovering from an out-of-date key** (`recoverSend` with `conversationKeyOutOfDate`) | Supported. |
-| **1:1 read receipts** (`prepareMarkConversationRead`, `prepareMarkConversationReadAsync`) | Supported in the SDK (populates `connected_app_signature` alongside top-level signature fields and verifies locally). Live backend acceptance of `connected_app_signature` on `POST /2/chat/conversations/{id}/read` is still being confirmed. |
+| **1:1 read receipts** (`prepareMarkConversationRead`, `prepareMarkConversationReadAsync`) | The SDK builds the signed payload (`connected_app_signature` alongside top-level signature fields) and verifies it locally. Live backend acceptance on `POST /2/chat/conversations/{id}/read` is not verified yet. |
 | **Message deletes** (`prepareMessageDelete`) | Not supported. Throws `InvalidInput`. |
 | **Conversation key creation and rotation** (`prepareConversationKeyChange`, `recoverSend` with `recipientKeyChanged`) | Not supported. Throws `InvalidInput`. |
 | **All group actions** (`prepareGroupCreate`, `prepareGroupMembersChange`, `prepareGroupMembersRemove`, `prepareGroupLeave`, `prepareGroupTitleChange`, `prepareGroupDescriptionChange`, `prepareGroupAvatarChange`, `prepareGroupAdminsAdd`, `prepareGroupAdminsRemove`, `prepareGroupInviteEnable`, `prepareGroupInviteDisable`, `prepareGroupJoinRequest`, `prepareGroupJoinReject`) | Not supported. Throws `InvalidInput`. |
