@@ -157,11 +157,11 @@ The same applies when exchanging OAuth 1.0a tokens for OAuth 2.0: scopes come fr
 <div className="x-faq-item" id="how-do-enterprise-apps-handle-encryption-keys">
 <div className="x-faq-q">How do connected apps handle encryption keys?</div>
 
-With [connected apps](/xchat/chat-xdk/connected-apps) (`chat-xdk` **v0.8.0+**), your platform reads and sends **non-self 1:1** X Chat conversations without ever collecting users' PINs or private keys:
+With [connected apps](/xchat/chat-xdk/connected-apps) (`chat-xdk` **v0.8.0+**, with non-self 1:1 conversation key creation and rotation added in **v0.8.1**), your platform reads, starts, and sends **non-self 1:1** X Chat conversations without ever collecting users' PINs or private keys:
 
 - **One-time setup (app owner):** Give the X account that owns your app an X Chat key pair, store its private key securely in your secret manager or HSM, and load it into a dedicated `Chat` session with `setIdentity({ userId: appOwnerId, signingKeyVersion, clientAppId })` (`set_identity` with `client_app_id` in Python/Rust/Ruby). Configure `resolvePublicKeys` backed by `GET /2/users/{id}/public_keys`. That single identity covers every connected user.
-- **Onboarding a user:** The user authorizes your app through OAuth with `dm.read` and `dm.write` (or OAuth 1.0a **"Read, Write and Direct Messages"**). Once their account has X Chat keys set up, X automatically includes your app in `connected_apps` on `GET /2/users/{id}/public_keys`. Existing 1:1 conversations rotate to include your app when a client starts or rotates the conversation key (for example on `RECIPIENT_KEY_HAS_CHANGED`).
-- **Day-to-day reading and sending:** Fetch events with the user's OAuth token and pass them (with `meta.conversation_key_events`) to `decryptEventsAsync` / `decrypt_events` on your connected-app `Chat` instance. To send 1:1 messages, call `encryptMessageAsync` / `encrypt_message` with the 1:1 conversation ID (`peerId:connectedUserId`) — `chat-xdk` infers the connected user automatically — and POST `requestBody` with the user's OAuth token.
+- **Onboarding a user:** The user authorizes your app through OAuth with `dm.read` and `dm.write` (or OAuth 1.0a **"Read, Write and Direct Messages"**). Once their account has X Chat keys set up, X automatically includes your app in `connected_apps` on `GET /2/users/{id}/public_keys`. Existing 1:1 conversations rotate to include your app when your connected app (**v0.8.1+**) or either participant starts or rotates the conversation key (for example on `RECIPIENT_KEY_HAS_CHANGED`).
+- **Day-to-day reading and sending:** Fetch events with the user's OAuth token and pass them (with `meta.conversation_key_events`) to `decryptEventsAsync` / `decrypt_events` on your connected-app `Chat` instance. To start a new non-self 1:1 or rotate its key (`chat-xdk` **v0.8.1+**), call `prepareConversationKeyChangeAsync` / `prepare_conversation_key_change` and POST `requestBody` to `/2/chat/conversations/{restConversationId}/keys` with the user's OAuth token. To send 1:1 messages, call `encryptMessageAsync` / `encrypt_message` with the 1:1 conversation ID (`peerId:connectedUserId`) — `chat-xdk` infers the connected user automatically — and POST `requestBody` with the user's OAuth token.
 - **Disconnecting:** When a user revokes OAuth access, X stops your API tokens and removes your app from `connected_apps`. On the next conversation key rotation, your app is excluded from future messages without requiring the user to run **Reset Chat**.
 
 Connected apps apply to **non-self 1:1 encrypted conversations only** — group conversations and self-DMs never include connected apps.
@@ -221,7 +221,7 @@ Secure key backup allows only a small number of wrong guesses, and that budget c
 
 - **Changing a PIN:** Does not change encryption keys, so no action is needed.
 - **User runs Reset Chat:** When a user resets their own X Chat keys in the X app, the X Chat client automatically re-includes connected apps when rotating their 1:1 conversations.
-- **Participant rotates keys or connects/disconnects an app:** Direct-account clients rotate the conversation key (passing `requestBody` from `prepareConversationKeyChangeAsync` so `connected_app_conversation_keys` preserves every connected app on both sides). In connected-app mode, call `recoverSend` (`conversationKeyOutOfDate`) when a send fails because a newer conversation key version exists.
+- **Participant rotates keys or connects/disconnects an app:** Either your connected app (`chat-xdk` **v0.8.1+**) or a direct-account client can rotate a non-self 1:1 conversation key by calling `prepareConversationKeyChangeAsync` (or `recoverSend` with `recipientKeyChanged`) and posting `requestBody` to `POST /2/chat/conversations/{restConversationId}/keys` so `connected_app_conversation_keys` preserves every connected app on both sides. If a send fails because a newer conversation key version already exists, call `recoverSend` with `conversationKeyOutOfDate`.
 - **Group chats:** Connected apps apply to non-self 1:1 conversations only; group conversations never include connected apps.
 
 </div>
@@ -249,7 +249,7 @@ By contrast, if an account's own private keys were ever exported directly (for e
 
 Multiple connected apps can be authorized on the same user account at the same time without conflicting over a shared PIN or overwriting the account's keys. Each app has its own app-owner key pair, and `GET /2/users/{id}/public_keys` returns every connected app in `connected_apps`.
 
-When any direct-account client starts or rotates a 1:1 conversation with `chat-xdk` **v0.8.0+**, `prepareConversationKeyChangeAsync` automatically wraps the conversation key for both participants **and** every valid connected app on either side (`connected_app_conversation_keys`). Messages signed by another connected app also verify automatically when public-key records are loaded into `chat-xdk`.
+When any connected app (`chat-xdk` **v0.8.1+**) or direct-account client starts or rotates a non-self 1:1 conversation with `prepareConversationKeyChangeAsync`, the SDK automatically wraps the conversation key for both participants **and** every valid connected app on either side (`connected_app_conversation_keys`). Key changes and messages signed by another connected app also verify automatically when public-key records are loaded into `chat-xdk`.
 
 </div>
 
@@ -372,7 +372,7 @@ Limits are set per access package, per user and per app, in 15-minute and 24-hou
 <div className="x-faq-item" id="which-languages-does-chat-xdk-support">
 <div className="x-faq-q">Which languages does the Chat XDK support?</div>
 
-Python, JavaScript/TypeScript (browser, plus `@xdevplatform/chat-xdk-server` for Node), Go, Rust, .NET 8+ and .NET Framework 4.7.2+, JVM (JDK 8 or later), and Ruby (3.0+). Use **`chat-xdk` v0.8.0 or later** for [connected apps](/xchat/chat-xdk/connected-apps) and automatic legacy unencrypted message handling. There is no PHP binding — run encryption in a small service in a supported language and call it from your app. Go ships prebuilt libraries for macOS (`arm64`, `amd64`) and Linux (`amd64` and `arm64`, both glibc and musl via `-tags musl`). Do not write your own encryption.
+Python, JavaScript/TypeScript (browser, plus `@xdevplatform/chat-xdk-server` for Node), Go, Rust, .NET 8+ and .NET Framework 4.7.2+, JVM (JDK 8 or later), and Ruby (3.0+). Use **`chat-xdk` v0.8.1 or later** for [connected apps](/xchat/chat-xdk/connected-apps) (including starting and rotating non-self 1:1 conversations) and automatic legacy unencrypted message handling. There is no PHP binding — run encryption in a small service in a supported language and call it from your app. Go ships prebuilt libraries for macOS (`arm64`, `amd64`) and Linux (`amd64` and `arm64`, both glibc and musl via `-tags musl`). Do not write your own encryption.
 
 </div>
 
@@ -433,7 +433,7 @@ Once a conversation is encrypted, its new messages are only available through th
 <div className="x-faq-item" id="what-other-errors-might-i-see">
 <div className="x-faq-q">What other errors might I see?</div>
 
-- `RECIPIENT_KEY_HAS_CHANGED` on send: A participant rotated their keys, or a connected app was added or removed on either side of a 1:1. On a direct-account session, re-fetch `GET /2/users/{id}/public_keys` and rotate the conversation key via `POST /2/chat/conversations/{id}/keys` (forwarding `connected_app_conversation_keys` — or use `recoverSend` in `chat-xdk` v0.8.0+), then re-encrypt and retry.
+- `RECIPIENT_KEY_HAS_CHANGED` on send: A participant rotated their keys, or a connected app was added or removed on either side of a 1:1. Call `recoverSend` (`recipientKeyChanged`) in `chat-xdk` **v0.8.1+** (works in both connected-app and direct-account sessions for non-self 1:1s; or re-fetch `GET /2/users/{id}/public_keys` and rotate with `prepareConversationKeyChangeAsync`), post `requestBody` to `POST /2/chat/conversations/{restConversationId}/keys` with the user's OAuth token, then re-encrypt and retry.
 - `400 INVALID_IDENTITY_KEY_PAIR` on key setup: A participant's key version changed. Fetch their public keys again, rebuild, and retry once.
 - `400 ContentsTooLarge` on send: Encrypted messages are capped at 20 KB (about 11,000 bytes of text), so split long messages.
 - `404` on chat media: The attachment is gone or the ID is a legacy DM media ID — do not retry.
