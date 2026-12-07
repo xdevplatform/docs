@@ -1,0 +1,318 @@
+---
+title: "Manage public keys and resolution hooks"
+sidebarTitle: Public keys
+description: "Compare resolvePublicKeys, addPublicKeys, and setSigningKeys, understand what the Chat XDK caches, and share public-key lookups across users."
+keywords: ["resolvePublicKeys", "addPublicKeys", "setSigningKeys", "addSigningKeys", "missingPublicKeys", "verifyKeyBinding", "Chat XDK"]
+---
+
+The Chat XDK needs other users' public keys from `GET /2/users/{id}/public_keys` in three situations:
+
+- **Decryption** verifies every event signature against the sender's signing key (and connected-app signing key when sent by a connected app).
+- **Conversation key creation and rotation** encrypts the conversation key to each participant's identity key and any valid connected apps listed on their record.
+- **Connected-app mode** inspects both participants' public-key records in a 1:1 conversation to infer which account authorized your app.
+
+One internal public-key store serves all three.
+
+---
+
+## Choose how to supply public keys
+
+You have three ways to feed public keys into a `Chat` instance. Choose the one that fits your runtime and network model.
+
+| Option | How it works | Best for | Tradeoff |
+|:-------|:-------------|:---------|:---------|
+| **`resolvePublicKeys` hook** | You register a callback that fetches `GET /2/users/{id}/public_keys` for missing user IDs on demand. | Long-lived servers, bots, connected apps, and web apps with many conversations. | Recommended default. Automatically turns on `setCacheKeys(true)`. In JavaScript and .NET, only `*Async` methods invoke the hook. |
+| **`addPublicKeys(records)`** | You pass raw `GET /2/users/{id}/public_keys` response records (`data` arrays) mapped by user ID. | Callers that already hold public-key records, want zero network requests inside synchronous SDK calls, or want explicit control over when fetches happen. | You must keep stored records up to date and handle `missingPublicKeys(result)` yourself when a new signer appears. |
+| **`setSigningKeys` and `addSigningKeys`** | You pass manually mapped `SigningKeyEntry` objects, or pass `signingKeys` per decrypt call. | Stateless serverless invocations with no persistent `Chat` instance, or legacy integrations already mapping `SigningKeyEntry`. | More boilerplate than `addPublicKeys`. `setSigningKeys` replaces every stored key, including hook-fetched keys. |
+
+An explicit `signingKeys` or `publicKeys` argument passed on an individual call always overrides the stored keys for that call and skips the hook.
+
+---
+
+## Use the `resolvePublicKeys` hook
+
+Register a hook that takes a list of user IDs and returns a map from each user ID to its `data` array from `GET /2/users/{id}/public_keys`. Leave out any user whose lookup fails or returns no keys so the remaining users' keys still load.
+
+<Tabs>
+  <Tab title="TypeScript">
+    ```typescript
+    import { createChat, type PublicKeyRecords } from "@xdevplatform/chat-xdk-server";
+
+    const chat = await createChat({
+      resolvePublicKeys: async (userIds: string[]): Promise<PublicKeyRecords> => {
+        const records: PublicKeyRecords = {};
+        for (const userId of userIds) {
+          const res = await xApi.get(`/2/users/${userId}/public_keys`);
+          if (res.data?.length) records[userId] = res.data;
+        }
+        return records;
+      },
+    });
+    // Or register later: chat.setResolvePublicKeys(resolvePublicKeys);
+    // Remove later:      chat.setResolvePublicKeys(null);
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    from typing import Any
+    from chat_xdk import Chat
+
+    chat = Chat()
+
+    def resolve_public_keys(user_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
+        records: dict[str, list[dict[str, Any]]] = {}
+        for user_id in user_ids:
+            resp = client.chat.get_user_public_keys(user_id)
+            if resp.data:
+                records[user_id] = resp.data
+        return records
+
+    chat.set_resolve_public_keys(resolve_public_keys)
+    ```
+  </Tab>
+  <Tab title="Go">
+    ```go
+    chat.SetResolvePublicKeys(func(userIDs []string) (map[string][]chatxdk.PublicKeyRecord, error) {
+        records := make(map[string][]chatxdk.PublicKeyRecord, len(userIDs))
+        for _, userID := range userIDs {
+            found, err := fetchPublicKeys(userID)
+            if err != nil {
+                continue
+            }
+            records[userID] = found
+        }
+        return records, nil
+    })
+    ```
+  </Tab>
+  <Tab title="Rust">
+    ```rust
+    use std::collections::HashMap;
+    use std::sync::Arc;
+    use chat_xdk_core::PublicKeyRecord;
+
+    chat.set_resolve_public_keys(Some(Arc::new(move |user_ids: &[String]| {
+        let mut records: HashMap<String, Vec<PublicKeyRecord>> = HashMap::new();
+        for user_id in user_ids {
+            if let Ok(found) = fetch_public_keys(user_id) {
+                records.insert(user_id.clone(), found);
+            }
+        }
+        records
+    })));
+    ```
+  </Tab>
+  <Tab title="C#">
+    ```csharp
+    chat.ResolvePublicKeys = async userIds =>
+    {
+        var records = new Dictionary<string, IReadOnlyList<PublicKeyRecord>>();
+        foreach (var userId in userIds)
+        {
+            var found = await FetchPublicKeysAsync(userId);
+            if (found.Count > 0) records[userId] = found;
+        }
+        return records;
+    };
+    ```
+  </Tab>
+  <Tab title="Java">
+    ```java
+    chat.setResolvePublicKeys(userIds -> {
+        Map<String, List<PublicKeyRecord>> records = new HashMap<>();
+        for (String userId : userIds) {
+            List<PublicKeyRecord> found = fetchPublicKeys(userId);
+            if (!found.isEmpty()) records.put(userId, found);
+        }
+        return records;
+    });
+    ```
+  </Tab>
+  <Tab title="Ruby">
+    ```ruby
+    chat.set_resolve_public_keys do |user_ids|
+      user_ids.each_with_object({}) do |user_id, records|
+        found = fetch_public_keys(user_id)
+        records[user_id] = found unless found.empty?
+      end
+    end
+    ```
+  </Tab>
+</Tabs>
+
+### Which methods call the hook
+
+In JavaScript and .NET, the hook is asynchronous, so only `*Async` methods invoke it. Synchronous methods never call the hook. In Python, Go, Rust, Java, and Ruby, the hook runs synchronously on the calling thread inside the regular methods.
+
+| Binding | Methods that invoke `resolvePublicKeys` |
+|:--------|:----------------------------------------|
+| **JavaScript and TypeScript** | `decryptEventsAsync`, `prepareConversationKeyChangeAsync`, `prepareGroupCreateAsync`, `prepareGroupMembersChangeAsync`, `prepareGroupMembersRemoveAsync`, `recoverSendAsync`, and in connected-app mode (or with `resolveConversationKeys`) the send and read-receipt `*Async` methods (`encryptMessageAsync`, `encryptReplyAsync`, `encryptForwardAsync`, `encryptAddReactionAsync`, `encryptRemoveReactionAsync`, `encryptEditAsync`, `prepareMarkConversationReadAsync`, `encryptFileAsync`, `fileEncryptorAsync`, and group metadata `*Async` prepares) |
+| **C# (.NET)** | The matching `PascalCase` `*Async` methods (`DecryptEventsAsync`, `PrepareConversationKeyChangeAsync`, `EncryptMessageAsync`, `PrepareMarkConversationReadAsync`, `RecoverSendAsync`, and the other `*Async` wrappers) |
+| **Python, Go, Rust, Java, Ruby** | `decrypt_events`, the four key-change prepare methods (`prepare_conversation_key_change`, `prepare_group_create`, `prepare_group_members_change`, `prepare_group_members_remove`), `add_conversation_keys`, `recover_send`, and in connected-app mode or with `resolve_conversation_keys` the send and `prepare_mark_conversation_read` methods |
+
+`decryptEvent` never calls `resolvePublicKeys` in any binding. If a single incoming event may come from a sender whose keys are not stored yet, pass it through `decryptEvents` (or `decryptEventsAsync`).
+
+If your hook throws an exception or returns an error, that failure propagates directly to the caller of the SDK method. (In Rust, the hook returns records directly rather than a `Result`.)
+
+---
+
+## Preload keys with `addPublicKeys`
+
+`addPublicKeys` accepts the raw `GET /2/users/{id}/public_keys` `data` arrays mapped by user ID. It accepts both `snake_case` and `camelCase` field names, accepts string or numeric versions, ignores extra API fields such as `juicebox_config`, and skips incomplete records that lack a version, identity key, or signing key.
+
+`addPublicKeys` preserves connected-app entries (`connected_apps`) on each record so both key-change prepares and connected-app mode work automatically.
+
+<Tabs>
+  <Tab title="TypeScript">
+    ```typescript
+    // Pass GET /2/users/{id}/public_keys `data` arrays straight through.
+    chat.addPublicKeys({
+      [peerId]: peerPublicKeysResponse.data,
+      [connectedUserId]: connectedUserPublicKeysResponse.data,
+    });
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    chat.add_public_keys({
+        peer_id: peer_public_keys_response.data,
+        connected_user_id: connected_user_public_keys_response.data,
+    })
+    ```
+  </Tab>
+</Tabs>
+
+### Manual retry loop with `missingPublicKeys`
+
+If you do not register a hook, call `missingPublicKeys(result)` after `decryptEvents` to get the deduplicated list of user IDs whose signing keys were missing from the batch. Fetch those users, call `addPublicKeys`, and call `decryptEvents` again.
+
+```typescript
+let result = chat.decryptEvents({ events });
+const missing = chat.missingPublicKeys(result);
+if (missing.length > 0) {
+  const fetched = await fetchPublicKeysForUsers(missing);
+  chat.addPublicKeys(fetched);
+  result = chat.decryptEvents({ events });
+}
+```
+
+### `setSigningKeys` vs `addSigningKeys`
+
+If you work with `SigningKeyEntry` objects directly, use `addSigningKeys` to add or update entries by `(userId, publicKeyVersion)` without wiping the store.
+
+<Warning>
+`setSigningKeys` replaces every stored public key on the `Chat` instance, including keys that `resolvePublicKeys` fetched earlier. If a hook is set, always add keys with `addPublicKeys` or `addSigningKeys` instead of `setSigningKeys`.
+</Warning>
+
+---
+
+## What the SDK caches and verifies
+
+Understanding what a `Chat` instance stores in memory helps you avoid redundant API calls and stale keys.
+
+| Cached state | Scope | Behavior |
+|:-------------|:------|:---------|
+| **Stored public keys** | Per `Chat`, keyed by `(userId, publicKeyVersion)` | Populated only by `addPublicKeys`, `addSigningKeys`, `setSigningKeys`, and `resolvePublicKeys`. Keys embedded inside events are never trusted or added to the store. |
+| **Key-binding validation** | Checked on verification and key wrapping | Every signing key must have a valid `identity_public_key_signature`. Invalid entries are ignored on prepare calls and reported in `rejectedSigningKeys` on `decryptEvents`. |
+| **Missing-lookup cooldown** | Per `Chat`, keyed by `(userId, publicKeyVersion)` | If a lookup fails to return the requested key, the SDK waits **1 minute** before asking `resolvePublicKeys` or returning that user from `missingPublicKeys` again. A different key version for the same user is requested immediately. |
+| **Conversation-key cache** | Per `Chat`, keyed by `(conversationId, conversationKeyVersion)` | Calling `setResolvePublicKeys` (or passing `resolvePublicKeys` to `createChat`) automatically turns on `setCacheKeys(true)`. Turn it off afterwards if you do not want cached conversation keys. |
+
+### When a user rotates keys
+
+A decrypt call asks for the exact `public_key_version` named in an event's signature, so a newly registered key version triggers a lookup right away.
+
+A prepare call (`prepareConversationKeyChange`, `prepareGroupCreate`, `prepareGroupMembersChange`, `prepareGroupMembersRemove`) encrypts to the newest key version already stored for each member and calls `resolvePublicKeys` only for members with **no** stored key. Before preparing a key change that must target every member's newest key, refresh their records and call `addPublicKeys` (or pass `publicKeys` explicitly).
+
+---
+
+## Share a public-key cache across users
+
+In **connected-app mode**, one dedicated `appChat` instance (loaded with the app owner's keys and `clientAppId`) handles 1:1 conversations across every user who authorized that app, so its own `resolvePublicKeys` hook already caches public keys for the app session.
+
+If your server runs multiple `Chat` instances (for example, multiple connected apps, or a self-hosted server holding direct keys for several accounts without `clientAppId`), give every `Chat` instance the same `resolvePublicKeys` function backed by one process-wide TTL cache so lookups for the same user cost one API call.
+
+Design the shared cache to:
+
+- Deduplicate concurrent lookups for the same user ID so simultaneous requests make one API call.
+- Evict failed lookups immediately so the next request retries.
+- Expire cached records after a few minutes (for example, 5 minutes) so newly registered keys are picked up.
+
+```typescript
+import { createChat, type PublicKeyRecords, type ServerChat } from "@xdevplatform/chat-xdk-server";
+
+const KEY_TTL_MS = 5 * 60_000;
+const keyCache = new Map<string, { promise: Promise<PublicKeyRecords[string] | null>; expiresAt: number }>();
+
+async function resolvePublicKeys(userIds: string[]): Promise<PublicKeyRecords> {
+  const out: PublicKeyRecords = {};
+  await Promise.all(
+    userIds.map(async (id) => {
+      let entry = keyCache.get(id);
+      if (!entry || entry.expiresAt <= Date.now()) {
+        const fresh = {
+          expiresAt: Date.now() + KEY_TTL_MS,
+          promise: xApi
+            .get(`/2/users/${id}/public_keys`)
+            .then((res) => res.data ?? null)
+            .catch(() => {
+              if (keyCache.get(id) === fresh) keyCache.delete(id);
+              return null;
+            }),
+        };
+        keyCache.set(id, fresh);
+        entry = fresh;
+      }
+      const records = await entry.promise;
+      if (records?.length) out[id] = records;
+    }),
+  );
+  return out;
+}
+
+// Default: one connected-app session shared across all users who authorized this app.
+export async function createConnectedAppChat(config: {
+  appOwnerId: string;
+  appOwnerKeyBytes: Uint8Array;
+  appOwnerKeyVersion: string;
+  clientAppId: string;
+}): Promise<ServerChat> {
+  const appChat = await createChat({ resolvePublicKeys });
+  appChat.importKeys({ keys: config.appOwnerKeyBytes, signingKeyVersion: config.appOwnerKeyVersion });
+  appChat.setIdentity({
+    userId: config.appOwnerId,
+    signingKeyVersion: config.appOwnerKeyVersion,
+    clientAppId: config.clientAppId, // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
+  });
+  return appChat;
+}
+```
+
+### Alternative: one direct-account `Chat` per signed-in user
+
+If your server holds direct keys for multiple accounts you own (without `clientAppId`), keep one `Chat` instance per account in a map and pass the same shared `resolvePublicKeys` function to every instance:
+
+```typescript
+const chats = new Map<string, Promise<ServerChat>>();
+
+export function chatFor(account: { id: string; privateKeys: Uint8Array; signingKeyVersion: string }): Promise<ServerChat> {
+  let pending = chats.get(account.id);
+  if (!pending) {
+    pending = (async () => {
+      const chat = await createChat({ resolvePublicKeys });
+      chat.importKeys({ keys: account.privateKeys, signingKeyVersion: account.signingKeyVersion });
+      chat.setIdentity({ userId: account.id, signingKeyVersion: account.signingKeyVersion });
+      return chat;
+    })();
+    chats.set(account.id, pending);
+  }
+  return pending;
+}
+```
+
+In Python, Go, Rust, Java, and Ruby, the hook runs on the calling thread, so protect any shared map with a mutex or concurrent map. Complete tested multi-user caches for every binding live in [chat-xdk examples](https://github.com/xdevplatform/chat-xdk/tree/main/examples).
+
+---
+
+## Verify fetched keys manually
+
+If you pass explicit `publicKeys` directly into a prepare method without going through `addPublicKeys` or `resolvePublicKeys`, verify every fetched record's key binding first with `verifyKeyBinding(identityPublicKey, signingPublicKey, identityPublicKeySignature)`. This confirms that the identity key was signed by the matching signing key before you wrap a conversation key to it.

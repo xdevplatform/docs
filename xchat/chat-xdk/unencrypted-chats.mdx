@@ -1,0 +1,217 @@
+---
+title: "Read unencrypted legacy messages"
+sidebarTitle: Unencrypted chats
+description: "Read older unencrypted legacy Direct Messages alongside encrypted X Chat messages, distinguish them with verified and conversationKeyVersion, and understand setRejectUnverified."
+keywords: ["unencrypted messages", "legacy DMs", "setRejectUnverified", "set_reject_unverified", "verified", "conversationKeyVersion", "Chat XDK", "v0.8.0"]
+---
+
+Existing Direct Message conversations can contain older unencrypted (legacy) messages alongside newer encrypted X Chat messages. You read both through `GET /2/chat/conversations/{id}/events` and pass every event through the same Chat XDK decrypt methods (`decryptEvents`, `decryptEventsAsync`, and `decryptEvent`).
+
+Unencrypted legacy messages require no conversation key and carry no sender signature.
+
+---
+
+## Default behavior
+
+Starting in Chat XDK **v0.8.0**, the default setting (`setRejectUnverified(true)`) handles unencrypted messages while keeping strict signature verification for everything else:
+
+- **Older unencrypted (legacy) messages** return as plaintext with `verified: false` and no conversation key version (`conversationKeyVersion: null` in JavaScript and TypeScript, or `conversation_key_version: None` in Python).
+- **Encrypted, signed messages** return with `verified: true` and a populated `conversationKeyVersion`, so your app can tell authenticated encrypted messages apart from unencrypted legacy messages and label them in your UI.
+- **Unencrypted messages sent after a conversation became encrypted** are **rejected by default** with a `Verification` error (`decryptEvent` throws, and `decryptEvents` records them in `errors`) to protect against downgrade attacks.
+- **All other signed events** (encrypted messages, key changes, read receipts, marked-unread markers, message deletes, group changes, and settings changes) stay strictly verified by default.
+
+| Event | Default (`setRejectUnverified(true)`) | Permissive (`setRejectUnverified(false)`) |
+|:------|:--------------------------------------|:------------------------------------------|
+| **Encrypted message** (`conversationKeyVersion` set) | Returns with `verified: true` when the signature verifies, and rejects missing or invalid signatures | Returns every message (`verified: true` only when the signature verifies) |
+| **Older unencrypted legacy message** (no `conversationKeyVersion`) | Returns plaintext with `verified: false` and `conversationKeyVersion: null` | Returns plaintext with `verified: false` and `conversationKeyVersion: null` |
+| **Unencrypted message after the conversation became encrypted** | **Rejected** with a `Verification` error | Returns plaintext with `verified: false` and `conversationKeyVersion: null` |
+| **Key changes, read receipts, deletes, group changes, and settings changes** | Strictly verified, and rejects missing or invalid signatures | Returns every event (`verified: true` only when the signature verifies) |
+| **Typing, failure, and member-deleted events** | Always returned (unsigned events) | Always returned |
+
+---
+
+## Read a mixed history and check `verified`
+
+Pass `meta.conversation_key_events` and `data[].encoded_event` together into `decryptEventsAsync` (or `decryptEvents` in blocking bindings). Check `verified` and `conversationKeyVersion` on each decrypted message before treating it as an authenticated encrypted message.
+
+<Tabs>
+  <Tab title="TypeScript">
+    ```typescript
+    import { createChat } from "@xdevplatform/chat-xdk-server";
+
+    const appChat = await createChat({ resolvePublicKeys });
+    appChat.importKeys({ keys: appOwnerKeyBytes, signingKeyVersion: appOwnerKeyVersion });
+    appChat.setIdentity({
+      userId: appOwnerId,
+      signingKeyVersion: appOwnerKeyVersion,
+      clientAppId, // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
+    });
+
+    const rawEvents = [
+      ...(page.meta?.conversation_key_events ?? []),
+      ...(page.data ?? []).map((item) => item.encoded_event),
+    ];
+
+    const result = await appChat.decryptEventsAsync({ events: rawEvents });
+    for (const item of result.events) {
+      if (item.event.type !== "message" || item.event.content?.contentType !== "text") {
+        continue;
+      }
+
+      if (item.event.verified && item.event.conversationKeyVersion) {
+        console.log("[encrypted]", item.event.senderId, item.event.content.text);
+      } else {
+        console.log("[legacy unencrypted]", item.event.senderId, item.event.content.text);
+      }
+    }
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    from chat_xdk import Chat, DecryptEventsParams, ImportKeysParams, SetIdentityParams
+
+    app_chat = Chat()
+    app_chat.set_resolve_public_keys(resolve_public_keys)
+    app_chat.import_keys(
+        ImportKeysParams(app_owner_key_bytes, signing_key_version=app_owner_key_version)
+    )
+    app_chat.set_identity(
+        SetIdentityParams(
+            app_owner_id,
+            app_owner_key_version,
+            client_app_id=client_app_id,  # The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
+        )
+    )
+
+    raw_events = [
+        *(page.get("meta", {}).get("conversation_key_events") or []),
+        *(item["encoded_event"] for item in page.get("data") or []),
+    ]
+
+    result = app_chat.decrypt_events(DecryptEventsParams(raw_events))
+    for item in result["events"]:
+        ev = item["event"]
+        if ev["type"] != "Message" or ev["content"]["content_type"] != "Text":
+            continue
+
+        if ev["verified"] and ev.get("conversation_key_version"):
+            print("[encrypted]", ev["sender_id"], ev["content"]["text"])
+        else:
+            print("[legacy unencrypted]", ev["sender_id"], ev["content"]["text"])
+    ```
+  </Tab>
+  <Tab title="Go">
+    ```go
+    result, err := appChat.DecryptEvents(chatxdk.DecryptEventsParams{Events: rawEvents})
+    if err != nil {
+        log.Fatal(err)
+    }
+
+    for _, item := range result.Events {
+        msg := item.Event.AsMessage()
+        if msg == nil {
+            continue
+        }
+        if msg.Verified && msg.ConversationKeyVersion != nil {
+            fmt.Println("[encrypted]", msg.Text())
+        } else {
+            fmt.Println("[legacy unencrypted]", msg.Text())
+        }
+    }
+    ```
+  </Tab>
+  <Tab title="Rust">
+    ```rust
+    use chat_xdk_core::{DecryptEventsParams, Event};
+
+    let result = app_chat.decrypt_events(&DecryptEventsParams::new(raw_events))?;
+    for item in &result.events {
+        if let Event::Message(msg) = &item.event {
+            let label = if msg.verified && msg.conversation_key_version.is_some() {
+                "[encrypted]"
+            } else {
+                "[legacy unencrypted]"
+            };
+            println!("{label} {}", msg.text().unwrap_or(""));
+        }
+    }
+    ```
+  </Tab>
+  <Tab title="C#">
+    ```csharp
+    var result = await appChat.DecryptEventsAsync(new DecryptEventsParams(rawEvents));
+    foreach (var item in result.Events)
+    {
+        if (item.Event.GetProperty("type").GetString() != "Message")
+            continue;
+
+        var verified = item.Event.GetProperty("verified").GetBoolean();
+        var hasKeyVersion =
+            item.Event.TryGetProperty("conversation_key_version", out var kv) &&
+            kv.ValueKind == System.Text.Json.JsonValueKind.String;
+        var text = item.Event.GetProperty("content").GetProperty("text").GetString();
+
+        Console.WriteLine(verified && hasKeyVersion
+            ? $"[encrypted] {text}"
+            : $"[legacy unencrypted] {text}");
+    }
+    ```
+  </Tab>
+  <Tab title="Java">
+    ```java
+    DecryptEventsResult result = appChat.decryptEvents(new DecryptEventsParams(rawEvents));
+    for (DecryptedEvent item : result.events) {
+        if (!"Message".equals(item.event.path("type").asText())) {
+            continue;
+        }
+
+        boolean verified = item.event.path("verified").asBoolean(false);
+        boolean hasKeyVersion = !item.event.path("conversation_key_version").isMissingNode()
+            && !item.event.path("conversation_key_version").isNull();
+        String text = item.event.path("content").path("text").asText();
+
+        System.out.println((verified && hasKeyVersion ? "[encrypted] " : "[legacy unencrypted] ") + text);
+    }
+    ```
+  </Tab>
+  <Tab title="Ruby">
+    ```ruby
+    result = app_chat.decrypt_events(ChatXdk::DecryptEventsParams.new(events: raw_events))
+    result.events.each do |item|
+      ev = item.event
+      next unless ev["type"] == "Message"
+
+      label = ev["verified"] && ev["conversation_key_version"] ? "[encrypted]" : "[legacy unencrypted]"
+      puts "#{label} #{ev['sender_id']}: #{ev.dig('content', 'text')}"
+    end
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Read rejected unencrypted messages with `setRejectUnverified(false)`
+
+If your app explicitly needs to read unencrypted messages that the default rule rejects (such as unencrypted messages that appear after a conversation became encrypted), disable rejection on that `Chat` instance.
+
+<Warning>
+Calling `setRejectUnverified(false)` turns off signature verification enforcement for **all** events on that `Chat` instance, including encrypted messages, key changes, and group changes. Events whose signatures fail or cannot be checked are still returned with `verified: false`, so check `verified` before trusting sender identity and keep the default `true` setting in normal production flows.
+</Warning>
+
+| Language | Disable rejection | Restore default |
+|:---------|:------------------|:----------------|
+| **TypeScript and JavaScript** | `chat.setRejectUnverified(false)` | `chat.setRejectUnverified(true)` |
+| **Python** | `chat.set_reject_unverified(False)` | `chat.set_reject_unverified(True)` |
+| **Go** | `chat.SetRejectUnverified(false)` | `chat.SetRejectUnverified(true)` |
+| **Rust** | `chat.set_reject_unverified(false)` | `chat.set_reject_unverified(true)` |
+| **C# (.NET)** | `chat.SetRejectUnverified(false)` | `chat.SetRejectUnverified(true)` |
+| **Java (JVM)** | `chat.setRejectUnverified(false)` | `chat.setRejectUnverified(true)` |
+| **Ruby** | `chat.set_reject_unverified(false)` | `chat.set_reject_unverified(true)` |
+
+---
+
+## Limitations for unencrypted chats
+
+- **Reading only:** You cannot send new unencrypted messages through the X Chat API. Every outbound message must be encrypted with the Chat XDK.
+- **No sender authentication:** Unencrypted legacy messages carry no signature and always have `verified: false`.
+- **Connected apps:** Connected-app mode applies only to non-self 1:1 encrypted conversations. You can still read unencrypted legacy history returned alongside encrypted conversations, but you cannot send unencrypted messages in connected-app mode.

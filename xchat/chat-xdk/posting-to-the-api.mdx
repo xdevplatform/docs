@@ -1,0 +1,267 @@
+---
+title: "Post Chat XDK results to the X API"
+sidebarTitle: Posting results to the API
+description: "Choose between posting requestBody directly with restConversationId or mapping individual fields across every X Chat API endpoint."
+keywords: ["requestBody", "restConversationId", "SendPayload", "PreparedConversationChange", "PreparedAction", "PreparedGroupMetadataChange", "X Chat API", "v0.8.0"]
+---
+
+Starting in Chat XDK **v0.8.0**, every send and prepare method returns two ready-to-use HTTP fields alongside its structured fields:
+
+- **`requestBody`** (`request_body` in Python, Rust, and Ruby, or `RequestBody` in Go and C#): the exact `snake_case` JSON object expected by the X Chat API endpoint.
+- **`restConversationId`** (`rest_conversation_id` in Python, Rust, and Ruby, `RestConversationID` in Go, or `RestConversationId` in C#): the conversation ID formatted for URL paths (`A-B` with a hyphen for 1:1 conversations, or `g...` for groups).
+
+---
+
+## `requestBody` vs separate fields
+
+| Approach | How it works | When to use it | Tradeoff |
+|:---------|:-------------|:---------------|:---------|
+| **Post `requestBody` with `restConversationId`** (recommended) | Send `requestBody` verbatim to the endpoint path using `restConversationId`. | Any HTTP client that sends JSON objects (`fetch`, `axios`, `requests`, `httpx`, `net/http`, `HttpClient`, `reqwest`). | Always emits exact `snake_case` wire keys, automatically includes `connected_app_conversation_keys` and optional join `token`, and never includes the secret `conversationKey`. |
+| **Map individual fields** | Read typed fields such as `messageId`, `encodedMessageCreateEvent`, `encodedMessageEventSignature`, `conversationParticipantKeys`, `connectedAppConversationKeys`, and `actionSignatures`. | Typed API wrappers or generated SDK models whose methods take strongly typed parameter objects instead of raw JSON. | Gives compile-time field access, but you must map every field name accurately (including `connected_app_conversation_keys` on 1:1 key changes) and never serialize `conversationKey`. |
+
+<Warning>
+Never serialize `PreparedConversationChange.conversationKey` into an HTTP request body. `requestBody` and `JSON.stringify` in JavaScript exclude `conversationKey` automatically.
+</Warning>
+
+---
+
+## Post `requestBody` across bindings
+
+The examples below show the default connected-app setup (`appChat` configured with `clientAppId`) posting a 1:1 message with the connected user's OAuth token. Direct-account sessions (without `clientAppId`) post `requestBody` the exact same way using the account's own OAuth token.
+
+<Tabs>
+  <Tab title="TypeScript">
+    ```typescript
+    import { createChat } from "@xdevplatform/chat-xdk-server";
+
+    const appChat = await createChat({ resolvePublicKeys });
+    appChat.importKeys({ keys: appOwnerKeyBytes, signingKeyVersion: appOwnerKeyVersion });
+    appChat.setIdentity({
+      userId: appOwnerId,
+      signingKeyVersion: appOwnerKeyVersion,
+      clientAppId, // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
+    });
+
+    const payload = await appChat.encryptMessageAsync({
+      conversationId: `${peerId}:${connectedUserId}`,
+      text: "Hello!",
+    });
+    await xApiAsUser.post(
+      `/2/chat/conversations/${payload.restConversationId}/messages`,
+      payload.requestBody,
+    );
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    from chat_xdk import Chat, EncryptMessageParams, ImportKeysParams, SetIdentityParams
+
+    app_chat = Chat()
+    app_chat.set_resolve_public_keys(resolve_public_keys)
+    app_chat.import_keys(
+        ImportKeysParams(app_owner_key_bytes, signing_key_version=app_owner_key_version)
+    )
+    app_chat.set_identity(
+        SetIdentityParams(
+            app_owner_id,
+            app_owner_key_version,
+            client_app_id=client_app_id,  # The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
+        )
+    )
+
+    payload = app_chat.encrypt_message(
+        EncryptMessageParams(f"{peer_id}:{connected_user_id}", "Hello!")
+    )
+    x_api_as_user.post(
+        f"/2/chat/conversations/{payload.rest_conversation_id}/messages",
+        dict(payload.request_body),
+    )
+    ```
+  </Tab>
+  <Tab title="Go">
+    ```go
+    appChat := chatxdk.New()
+    defer appChat.Close()
+    appChat.SetResolvePublicKeys(resolvePublicKeys)
+    _ = appChat.ImportKeys(chatxdk.ImportKeysParams{
+        Keys:              appOwnerKeyBytes,
+        SigningKeyVersion: appOwnerKeyVersion,
+    })
+    _ = appChat.SetIdentity(chatxdk.SetIdentityParams{
+        UserID:            appOwnerID,
+        SigningKeyVersion: appOwnerKeyVersion,
+        ClientAppID:       clientAppID, // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
+    })
+
+    payload, err := appChat.EncryptMessage(chatxdk.EncryptMessageParams{
+        ConversationID: peerID + ":" + connectedUserID,
+        Text:           "Hello!",
+    })
+    if err != nil {
+        log.Fatal(err)
+    }
+    // payload.RequestBody is json.RawMessage; send directly as the POST body.
+    url := "https://api.x.com/2/chat/conversations/" + payload.RestConversationID + "/messages"
+    req, _ := http.NewRequest(http.MethodPost, url, bytes.NewReader(payload.RequestBody))
+    req.Header.Set("Authorization", "Bearer "+userAccessToken)
+    req.Header.Set("Content-Type", "application/json")
+    resp, err := httpClient.Do(req)
+    ```
+  </Tab>
+  <Tab title="Rust">
+    ```rust
+    use chat_xdk_core::{ChatCore, EncryptMessageParams, ImportKeysParams, SetIdentityParams};
+
+    let app_chat = ChatCore::new();
+    app_chat.set_resolve_public_keys(Some(resolve_public_keys));
+    app_chat.import_keys(
+        &ImportKeysParams::new(app_owner_key_bytes)
+            .with_signing_key_version(app_owner_key_version),
+    )?;
+    app_chat.set_identity(
+        &SetIdentityParams::new(app_owner_id, app_owner_key_version)
+            .with_client_app_id(client_app_id), // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
+    )?;
+
+    let payload = app_chat.encrypt_message(&EncryptMessageParams::new(
+        format!("{peer_id}:{connected_user_id}"),
+        "Hello!",
+    ))?;
+    http.post(format!(
+        "https://api.x.com/2/chat/conversations/{}/messages",
+        payload.rest_conversation_id
+    ))
+    .header("Authorization", &user_auth)
+    .json(&payload.request_body)
+    .send()?;
+    ```
+  </Tab>
+  <Tab title="C#">
+    ```csharp
+    using var appChat = new Chat();
+    appChat.ResolvePublicKeys = ResolvePublicKeysAsync;
+    appChat.ImportKeys(new ImportKeysParams(appOwnerKeyBytes)
+    {
+        SigningKeyVersion = appOwnerKeyVersion,
+    });
+    appChat.SetIdentity(new SetIdentityParams(appOwnerId, appOwnerKeyVersion)
+    {
+        ClientAppId = clientAppId, // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
+    });
+
+    var payload = await appChat.EncryptMessageAsync(
+        new EncryptMessageParams($"{peerId}:{connectedUserId}", "Hello!"));
+    var json = payload.RequestBody.GetRawText();
+    using var content = new StringContent(json, Encoding.UTF8, "application/json");
+    using var resp = await httpAsUser.PostAsync(
+        $"https://api.x.com/2/chat/conversations/{Uri.EscapeDataString(payload.RestConversationId)}/messages",
+        content);
+    resp.EnsureSuccessStatusCode();
+    ```
+  </Tab>
+  <Tab title="Java">
+    ```java
+    try (Chat appChat = new Chat()) {
+        appChat.setResolvePublicKeys(resolvePublicKeys);
+        appChat.importKeys(new ImportKeysParams(appOwnerKeyBytes, appOwnerKeyVersion));
+        SetIdentityParams identity = new SetIdentityParams(appOwnerId, appOwnerKeyVersion);
+        identity.clientAppId = clientAppId; // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
+        appChat.setIdentity(identity);
+
+        SendPayload payload = appChat.encryptMessage(
+            new EncryptMessageParams(peerId + ":" + connectedUserId, "Hello!"));
+        String json = mapper.writeValueAsString(payload.requestBody);
+        HttpRequest req = HttpRequest.newBuilder()
+            .uri(URI.create("https://api.x.com/2/chat/conversations/" + payload.restConversationId + "/messages"))
+            .header("Authorization", "Bearer " + userAccessToken)
+            .header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(json))
+            .build();
+        http.send(req, HttpResponse.BodyHandlers.ofString());
+    }
+    ```
+  </Tab>
+  <Tab title="Ruby">
+    ```ruby
+    ChatXdk::Chat.open do |app_chat|
+      app_chat.set_resolve_public_keys { |ids| resolve_public_keys(ids) }
+      app_chat.import_keys(
+        ChatXdk::ImportKeysParams.new(
+          keys: app_owner_key_bytes,
+          signing_key_version: app_owner_key_version
+        )
+      )
+      app_chat.set_identity(
+        ChatXdk::SetIdentityParams.new(
+          user_id: app_owner_id,
+          signing_key_version: app_owner_key_version,
+          client_app_id: client_app_id # The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
+        )
+      )
+
+      payload = app_chat.encrypt_message(
+        ChatXdk::EncryptMessageParams.new(
+          conversation_id: "#{peer_id}:#{connected_user_id}",
+          text: "Hello!"
+        )
+      )
+      x_api_as_user.post(
+        "/2/chat/conversations/#{payload.rest_conversation_id}/messages",
+        payload.request_body
+      )
+    end
+    ```
+  </Tab>
+</Tabs>
+
+When a direct-account session (without `clientAppId`) starts or rotates a 1:1 conversation with `prepareConversationKeyChangeAsync`, post `prep.requestBody` verbatim to `/2/chat/conversations/${prep.restConversationId}/keys` so `connected_app_conversation_keys` is included automatically.
+
+---
+
+## Endpoint and `requestBody` reference
+
+Every send and prepare method maps to one X Chat API endpoint and builds the exact `snake_case` keys listed below.
+
+| SDK method | Return type | Endpoint | Top-level keys in `requestBody` |
+|:-----------|:------------|:---------|:--------------------------------|
+| `encryptMessage`, `encryptReply`, `encryptForward`, `encryptAddReaction`, `encryptRemoveReaction`, `encryptEdit` | `SendPayload` | `POST /2/chat/conversations/{restConversationId}/messages` | `message_id`, `encoded_message_create_event`, `encoded_message_event_signature`, `xdk_version` |
+| `prepareConversationKeyChange` | `PreparedConversationChange` | `POST /2/chat/conversations/{restConversationId}/keys` | `conversation_key_version`, `conversation_participant_keys`, `action_signatures`, plus `connected_app_conversation_keys` on non-self 1:1s when present |
+| `prepareGroupCreate` | `PreparedConversationChange` | `POST /2/chat/conversations/group` | `conversation_id`, `conversation_key_version`, `conversation_participant_keys`, `group_members`, optional `group_admins`, optional `group_name`, `action_signatures` |
+| `prepareGroupMembersChange` | `PreparedConversationChange` | `POST /2/chat/conversations/{restConversationId}/members` | `user_ids`, `conversation_key_version`, `conversation_participant_keys`, optional `encrypted_title`, optional `encrypted_avatar_url`, `action_signatures` |
+| `prepareGroupMembersRemove` | `PreparedConversationChange` | `POST /2/chat/conversations/{restConversationId}/members/remove` | `user_ids`, `action_signatures`, `group_key_rotation_data` (containing `conversation_key_version`, `conversation_participant_keys`, and optional `encrypted_title` and `encrypted_description`) |
+| `prepareGroupTitleChange` | `PreparedGroupMetadataChange` | `PUT /2/chat/conversations/{restConversationId}` | `modified_fields` (`["group_name"]`), `conversation_key_version`, `group_name`, `action_signatures` |
+| `prepareGroupDescriptionChange` | `PreparedGroupMetadataChange` | `PUT /2/chat/conversations/{restConversationId}` | `modified_fields` (`["group_description"]`), `conversation_key_version`, `group_description`, `action_signatures` |
+| `prepareGroupAvatarChange` | `PreparedAction` | `PUT /2/chat/conversations/{restConversationId}` | `modified_fields` (`["group_avatar_url"]`), `conversation_key_version`, `group_avatar_url`, `action_signatures` |
+| `prepareGroupLeave` | `PreparedAction` | `POST /2/chat/conversations/{restConversationId}/members/remove` | `user_ids`, `action_signatures` |
+| `prepareGroupAdminsAdd` | `PreparedAction` | `POST /2/chat/conversations/{restConversationId}/admins` | `user_ids`, `action_signatures` |
+| `prepareGroupAdminsRemove` | `PreparedAction` | `POST /2/chat/conversations/{restConversationId}/admins/remove` | `user_ids`, `action_signatures` |
+| `prepareGroupInviteEnable` | `PreparedAction` | `POST /2/chat/conversations/{restConversationId}/invite` | `invite_url`, optional `validity_expiry_timestamp_msec`, optional `affiliate_user_id`, `action_signatures` |
+| `prepareGroupInviteDisable` | `PreparedAction` | `POST /2/chat/conversations/{restConversationId}/invite/disable` | `action_signatures` |
+| `prepareGroupJoinRequest` | `PreparedAction` | `POST /2/chat/conversations/{restConversationId}/join_requests` | optional `token`, `action_signatures` |
+| `prepareGroupJoinReject` | `PreparedAction` | `POST /2/chat/conversations/{restConversationId}/join_requests/reject` | `user_ids`, `action_signatures` |
+| `prepareMessageDelete` | `PreparedAction` | `POST /2/chat/conversations/{restConversationId}/messages/delete` | `sequence_ids`, `delete_message_action` (`"delete_for_all"` or `"delete_for_self"`), `action_signatures` |
+| `prepareMarkConversationRead` | `PreparedAction` | `POST /2/chat/conversations/{restConversationId}/read` | `action_signatures` |
+| `prepareMessageTtlChange` | `PreparedAction` | `PUT /2/chat/conversations/{restConversationId}/message_ttl` | `message_ttl_ms` (string), `action_signatures` |
+| `prepareMessageTtlRemove` | `PreparedAction` | `POST /2/chat/conversations/{restConversationId}/message_ttl/remove` | `action_signatures` |
+| `prepareConversationMute` | `PreparedAction` | `POST /2/chat/conversations/{restConversationId}/mute` (or `.../unmute`) | `action_signatures` |
+| `prepareConversationArchive` | `PreparedAction` | `POST /2/chat/conversations/{restConversationId}/archive` (or `DELETE .../archive`) | `action_signatures` |
+| `prepareScreenCapture` | `PreparedAction` | `PUT /2/chat/conversations/{restConversationId}/screen_capture` | `blocking` + `blocking_action_signatures`, or `detection` + `detection_action_signatures` |
+
+---
+
+## Use `restConversationId` for URL paths
+
+X Chat uses two formats for 1:1 conversation IDs:
+
+- **Canonical colon form (`min:max`):** Used inside encrypted events, activity webhooks, media upload JSON bodies, and SDK caches. URL paths reject colons.
+- **REST hyphen form (`min-max`):** Required in URL paths such as `/2/chat/conversations/{id}/messages` and `/2/chat/conversations/{id}/keys`. Group IDs (`g...`) are identical in both forms.
+
+Every send and prepare result exposes `restConversationId` in REST hyphen form so you never have to replace `:` with `-` manually.
+
+---
+
+## Retry failed HTTP requests safely
+
+Because the SDK embeds `message_id` inside the signed event, always **resend the exact same `requestBody`** when retrying a transient `5xx` or network timeout on `POST /2/chat/conversations/{id}/messages`. Calling `encryptMessage` again mints a new `message_id` and can deliver a duplicate message.
+
+Only re-encrypt if the API rejects the send for a key error (such as an out-of-date conversation key or changed recipient key) and you resolve it with [`recoverSend`](/xchat/chat-xdk/conversation-keys#recover-from-send-failures-with-recoversend).

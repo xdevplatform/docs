@@ -1,0 +1,186 @@
+---
+title: "Prepare and manage encrypted groups"
+sidebarTitle: Groups
+description: "Create encrypted groups, add or remove members, leave groups, update encrypted titles, descriptions, and avatars, and manage admins and invite links."
+keywords: ["prepareGroupCreate", "prepareGroupMembersChange", "prepareGroupMembersRemove", "prepareGroupLeave", "prepareGroupTitleChange", "prepareGroupJoinRequest", "Chat XDK"]
+---
+
+Group conversations share one versioned conversation key among all members. Every group mutation requires signed actions produced by the Chat XDK, and group membership changes also rotate the conversation key.
+
+<Note>
+Group operations are not supported in connected-app mode. Calling any group prepare method on a `Chat` configured with `clientAppId` throws `InvalidInput`. Use a `Chat` session without `clientAppId` for group actions.
+</Note>
+
+For the full group lifecycle guide, including how to handle key changes from departed members, see [Groups](/xchat/groups).
+
+---
+
+## Create a group
+
+Creating a group takes two API calls because the server mints the `g...` conversation ID first:
+
+1. Call `POST /2/chat/conversations/group/initialize` to mint `data.conversation_id`.
+2. Call `prepareGroupCreate` (or `prepareGroupCreateAsync` in JavaScript and .NET) with that `conversationId`, `memberIds` (including yourself), `adminIds`, and optional `title` and `ttlMsec`. Omit `publicKeys` to use stored public keys and your `resolvePublicKeys` hook.
+3. Post `prep.requestBody` directly to `POST /2/chat/conversations/group`.
+
+`prepareGroupCreate` returns a `PreparedConversationChange` with **two** entries in `actionSignatures` (the conversation-key change and the group create). If you pass plaintext `title`, the SDK encrypts it under the new key, includes it in `encryptedTitle` and `requestBody.group_name`, and signs it. Group create does not set an avatar. Set an avatar afterwards with `prepareGroupAvatarChange`.
+
+<Tabs>
+  <Tab title="TypeScript">
+    ```typescript
+    const { data } = await xApi.post("/2/chat/conversations/group/initialize", {});
+    const groupId = data.conversation_id;
+
+    const prep = await chat.prepareGroupCreateAsync({
+      conversationId: groupId,
+      memberIds: [myUserId, bobId, carolId],
+      adminIds: [myUserId],
+      title: "Project team",
+    });
+
+    await xApi.post("/2/chat/conversations/group", prep.requestBody);
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    from chat_xdk import GroupCreateParams
+
+    init = api.post("/2/chat/conversations/group/initialize", {})
+    group_id = init["data"]["conversation_id"]
+
+    prep = chat.prepare_group_create(
+        GroupCreateParams(
+            None,
+            group_id,
+            [my_user_id, bob_id, carol_id],
+            [my_user_id],
+            title="Project team",
+        )
+    )
+
+    api.post("/2/chat/conversations/group", prep["request_body"])
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Add and remove members
+
+### Add members (`prepareGroupMembersChange`)
+
+Call `prepareGroupMembersChange` (`prepareGroupMembersChangeAsync` in JavaScript and .NET) with `conversationId`, `newMemberIds`, `currentMemberIds`, `currentAdminIds`, and `currentPendingMemberIds`. Omit `publicKeys` to encrypt to the stored or hook-resolved keys of `currentMemberIds` and `newMemberIds`.
+
+Pass optional current group state when set on the group so the server validates your signature:
+
+- `currentTitle` and `currentDescription` (plaintext, which the SDK re-encrypts under the new key and returns in `encryptedTitle`, `encryptedDescription`, and `requestBody`).
+- `currentAvatarUrl` (the existing media URL, signed as is, and must not contain a comma).
+- `currentTtlMsec` (current disappearing message duration in milliseconds).
+- `currentScreenCaptureBlockingEnabled` (pass `true` or `false` when set on the group, or omit when never enabled).
+
+`prepareGroupMembersChange` rotates the conversation key and returns two `actionSignatures`. Post `prep.requestBody` to `POST /2/chat/conversations/${prep.restConversationId}/members`.
+
+### Remove members (`prepareGroupMembersRemove`)
+
+Call `prepareGroupMembersRemove` (`prepareGroupMembersRemoveAsync` in JavaScript and .NET) with `conversationId`, `userIds` (the members being removed), and either `publicKeys` for every member who stays (including yourself) or `remainingMemberIds` so the SDK fetches their keys. Passing a removed user's key in `publicKeys` fails with `InvalidInput`.
+
+If the group has a title or description, pass them as plaintext `title` and `description`. The SDK re-encrypts them under the new key and appends re-encryption signatures marked `for_key_rotation` to `actionSignatures` in request order. Recipients' decrypt calls automatically drop `for_key_rotation` events so they do not appear as user edits.
+
+Post `prep.requestBody` directly to `POST /2/chat/conversations/${prep.restConversationId}/members/remove`. The body already nests `group_key_rotation_data` with the rotated key version, participant keys, and any re-encrypted title or description.
+
+```typescript
+const prep = await chat.prepareGroupMembersRemoveAsync({
+  conversationId: groupId,
+  userIds: [removedUserId],
+  remainingMemberIds: [myUserId, bobId],
+  title: currentTitle,
+  description: currentDescription,
+});
+
+await xApi.post(
+  `/2/chat/conversations/${prep.restConversationId}/members/remove`,
+  prep.requestBody,
+);
+```
+
+### Leave a group (`prepareGroupLeave`)
+
+Call `prepareGroupLeave` with `conversationId`, optional `promoteAdminId` (when promoting another member to admin as you leave), and optional `conversationKeyVersion`. Leaving removes the sender without rotating the conversation key and returns a `PreparedAction`.
+
+---
+
+## Update encrypted group metadata
+
+Group titles and descriptions are encrypted under the conversation key. Group avatars are encrypted files whose media URL is stored in plaintext.
+
+| Method | Return type | What it signs | Endpoint |
+|:-------|:------------|:--------------|:---------|
+| `prepareGroupTitleChange` (`prepareGroupTitleChangeAsync`) | `PreparedGroupMetadataChange` | Encrypts `newTitle` under the current conversation key and signs it | `PUT /2/chat/conversations/{restConversationId}` |
+| `prepareGroupDescriptionChange` (`prepareGroupDescriptionChangeAsync`) | `PreparedGroupMetadataChange` | Encrypts `newDescription` under the current conversation key and signs it | `PUT /2/chat/conversations/{restConversationId}` |
+| `prepareGroupAvatarChange` (`prepareGroupAvatarChangeAsync`) | `PreparedAction` | Signs `newAvatarUrl` (must not contain a comma) and `conversationKeyVersion` | `PUT /2/chat/conversations/{restConversationId}` |
+
+For a group avatar:
+
+1. Encrypt the raw image bytes under the conversation key with `encryptFileWithKey({ file: imageBytes, key: conversationKey })`.
+2. Upload the encrypted bytes to get `avatarUrl`.
+3. Call `prepareGroupAvatarChangeAsync({ conversationId, newAvatarUrl: avatarUrl, conversationKeyVersion })` and post `requestBody` to `PUT /2/chat/conversations/${restConversationId}`.
+
+When a group rotates keys (on key rotation, member add, or member removal), re-encrypt and upload the avatar under the new key and send a new avatar change naming the new key version.
+
+### Decrypt group titles, descriptions, and avatars
+
+When `GET /2/chat/conversations` returns ciphertext in `group_name` or `group_description`, call `chat.decrypt(ciphertextB64, conversationKey)` with the raw conversation key for that version. If a legacy group title was stored as plaintext, `decrypt` fails and you can show the raw string.
+
+When `decryptEvents` or `decryptEvent` decodes a `groupChange` event (`created`, `titleChanged`, or `descriptionChanged`), the title or description arrives as a `GroupText` union:
+
+- `{ kind: "text", text }` (`"Text"` in non-JS bindings) carries the decrypted plaintext.
+- `{ kind: "unavailable", raw }` (`"Unavailable"` in non-JS bindings) appears when the key was missing or the value was legacy plaintext.
+
+When `decryptEvent` decodes `avatarChanged`, download the image at `newAvatarUrl` and decrypt it with `decryptFileWithKey({ encrypted, key })` using the conversation key for `conversationKeyVersion`.
+
+---
+
+## Admins, invites, and join requests
+
+All admin, invite, and join-request prepare methods return a `PreparedAction` with one entry in `actionSignatures` and a ready-to-post `requestBody`.
+
+| Method | Required fields | Optional fields | Endpoint |
+|:-------|:----------------|:----------------|:---------|
+| `prepareGroupAdminsAdd` | `conversationId`, `userIds` | `senderId`, `signingKeyVersion` | `POST /2/chat/conversations/{restConversationId}/admins` |
+| `prepareGroupAdminsRemove` | `conversationId`, `userIds` | `senderId`, `signingKeyVersion` | `POST /2/chat/conversations/{restConversationId}/admins/remove` |
+| `prepareGroupInviteEnable` | `conversationId`, `inviteUrl` | `expiresAtMsec`, `affiliateId`, `senderId`, `signingKeyVersion` | `POST /2/chat/conversations/{restConversationId}/invite` |
+| `prepareGroupInviteDisable` | `conversationId` | `disabledBy` (defaults to sender), `senderId`, `signingKeyVersion` | `POST /2/chat/conversations/{restConversationId}/invite/disable` |
+| `prepareGroupJoinRequest` | `conversationId` | `requestingUserId` (defaults to sender), `token` (10-character invite token), `senderId`, `signingKeyVersion` | `POST /2/chat/conversations/{restConversationId}/join_requests` |
+| `prepareGroupJoinReject` | `conversationId`, `userIds` | `senderId`, `signingKeyVersion` | `POST /2/chat/conversations/{restConversationId}/join_requests/reject` |
+
+### Include the invite `token` on `prepareGroupJoinRequest`
+
+Starting in Chat XDK **v0.8.0**, `GroupJoinRequestParams` accepts an optional `token` (`Token` in Go and C#). The invite token is not part of the cryptographic signature, but passing it causes the SDK to include `"token"` inside `requestBody` so you can post `requestBody` directly to `POST /2/chat/conversations/{restConversationId}/join_requests` without editing the JSON.
+
+<Tabs>
+  <Tab title="TypeScript">
+    ```typescript
+    const join = chat.prepareGroupJoinRequest({
+      conversationId: groupId,
+      token: inviteToken,
+    });
+    await xApi.post(
+      `/2/chat/conversations/${join.restConversationId}/join_requests`,
+      join.requestBody,
+    );
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    from chat_xdk import GroupJoinRequestParams
+
+    join = chat.prepare_group_join_request(
+        GroupJoinRequestParams(group_id, token=invite_token)
+    )
+    api.post(
+        f"/2/chat/conversations/{join['rest_conversation_id']}/join_requests",
+        join["request_body"],
+    )
+    ```
+  </Tab>
+</Tabs>

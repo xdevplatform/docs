@@ -1,13 +1,13 @@
 ---
 title: "Migrate from Legacy Direct Messages to the X Chat API"
 sidebarTitle: Migrate from Legacy DMs
-description: "Complete guide to moving from v1.1 and v2 Direct Messages to the end-to-end encrypted X Chat API: timeline, auth scopes, endpoint mapping, Enterprise connected apps and key custody, real-time events, cutover checklist, troubleshooting, and FAQ."
-keywords: ["X Chat migration", "legacy DM migration", "Direct Messages to X Chat", "dm_events", "dm_conversations", "direct_messages", "E2EE migration", "connected apps", "chat-xdk", "X Chat troubleshooting"]
+description: "Complete guide to moving from v1.1 and v2 Direct Messages to the end-to-end encrypted X Chat API: timeline, auth scopes, endpoint mapping, key custody, real-time events, cutover checklist, troubleshooting, and FAQ."
+keywords: ["X Chat migration", "legacy DM migration", "Direct Messages to X Chat", "dm_events", "dm_conversations", "direct_messages", "E2EE migration", "X Chat troubleshooting"]
 ---
 
 import { LegacyDmFaqRedirect } from '/snippets/legacy-dm-faq-redirect.mdx';
 
-Moving from Legacy Direct Messages (`v1.1 direct_messages/*`, `v2 /2/dm_events`, `/2/dm_conversations`, and Account Activity DM webhooks) to the **X Chat API** (`/2/chat/*`) is an architectural change, not a URL swap. X routes only ciphertext; encryption, decryption, and signing run in your client using the **[Chat XDK](/xchat/xchat-xdk)**.
+Moving from Legacy Direct Messages (`v1.1 direct_messages/*`, `v2 /2/dm_events`, `/2/dm_conversations`, and Account Activity DM webhooks) to the **X Chat API** (`/2/chat/*`) is an architectural change, not a URL swap. X routes only ciphertext. Encryption, decryption, and signing run in your client using the **[Chat XDK](/xchat/chat-xdk/overview)**.
 
 <Warning>
 **Cutover deadline: December 31, 2026.** December 31, 2026 is the last day to move off legacy Direct Messages. Legacy DM endpoints turn off at **00:00:00 UTC on January 1, 2027** — after that, X stops accepting new unencrypted DMs, legacy webhooks stop sending unencrypted DM events, and `/2/chat/*` is the only API for DMs.
@@ -22,11 +22,11 @@ Existing conversations are upgraded on X's side — you do **not** need to migra
   <Card title="Endpoint & event mapping" icon="arrow-right-arrow-left" href="#3-endpoint-mapping">
     Full v2, v1.1, Account Activity, X Activity, and new X Chat endpoint mappings.
   </Card>
-  <Card title="Connected apps & key custody" icon="shield-halved" href="#4-connected-apps-and-key-custody">
-    Enterprise connected apps (no customer PINs), single app-owner key setup, and non-enterprise key rules.
+  <Card title="Key management and connected apps" icon="shield-halved" href="#4-key-management-and-connected-apps">
+    Connected apps as the default for acting on behalf of users, self-hosted key storage, and key lifecycle rules.
   </Card>
   <Card title="Troubleshooting & FAQ" icon="wrench" href="#7-troubleshooting-and-faq">
-    Error reference, pre-cutover testing (connected apps, allowlist & OAuth 1.0a), and partner FAQ.
+    Error reference, pre-cutover testing (allowlist & OAuth 1.0a), and partner FAQ.
   </Card>
 </CardGroup>
 
@@ -47,28 +47,28 @@ Existing conversations are upgraded on X's side — you do **not** need to migra
   <Tab title="Legacy DMs vs. X Chat">
     | Aspect | Legacy DMs (v1.1 / v2) | X Chat API (`/2/chat`) |
     |:-------|:-----------------------|:-----------------------|
-    | **Encryption** | Server-side plaintext (`text`) | End-to-end encrypted & signed via the [Chat XDK](/xchat/xchat-xdk); X relays ciphertext only |
-    | **Credentials** | OAuth token only | **Enterprise connected apps (1:1s):** Customer user-context OAuth token (`dm.read` + `dm.write`, or OAuth 1.0a DM permission) **plus** your app owner's single P-256 key pair — no customer PINs or customer private keys. **Non-enterprise / bots / groups:** User-context OAuth token **plus** the account's own P-256 keys (on-device PIN or bot key blob). |
+    | **Encryption** | Server-side plaintext (`text`) | End-to-end encrypted and signed via the [Chat XDK](/xchat/chat-xdk/overview), with X relaying ciphertext only |
+    | **Credentials** | OAuth token only | User-context OAuth token plus P-256 keys (either the app owner's keys via [connected apps](/xchat/chat-xdk/connected-apps), or the account's own keys when you operate your own account) |
     | **Send body** | `{"text": "...", "attachments": [{"media_id": "..."}]}` | SDK-built encrypted, signed payload (`message_id`, `encoded_message_create_event`, `encoded_message_event_signature`, `xdk_version`) |
     | **Read response** | `dm_events` objects with plaintext `text`, `sender_id`, `attachments` | `ChatMessageEvent` objects with encrypted `encoded_event`, decrypted via the Chat XDK |
-    | **Starting a 1:1** | One send call | Conversation key setup (`POST /2/chat/conversations/{id}/keys`, forwarding `connected_app_conversation_keys` when present) first if no key exists, then send |
+    | **Starting a 1:1** | One send call | Conversation key setup (`POST /2/chat/conversations/{id}/keys`) first if no key exists, then send |
     | **Reading history** | Cross-conversation `GET /2/dm_events` feed | No global feed — list `GET /2/chat/conversations` (`?start_time=`), then page `GET /2/chat/conversations/{id}/events` |
     | **Media** | Uploaded once via general media upload; server-readable | Client-encrypted (`encrypt_file`), uploaded in chunks, downloaded as ciphertext (`media.write` required for **both** upload and download) |
     | **Real-time delivery** | Account Activity `direct_message_*` webhooks / XAA `dm.*` | X Activity API `chat.*` events (stream or webhook), decrypted client-side |
   </Tab>
 
   <Tab title="Official Chat XDK packages">
-    Do **not** hand-roll X Chat cryptography. The wire formats include non-standard details (such as a 16-byte AES-GCM IV inside ECIES, key binding, signature payloads, and per-message/per-attachment key derivation). Always use the official **[Chat XDK](/xchat/xchat-xdk)** — use **`chat-xdk` v0.8.0 or later** for Enterprise connected apps (`connected_apps`, `connected_app_conversation_keys`, `connected_app` signing, and `recover_send`):
+    Do **not** hand-roll X Chat cryptography. The wire formats include non-standard details such as key binding, signature payloads, and per-message and per-attachment key derivation. Always use the official **[Chat XDK](/xchat/chat-xdk/overview)**:
 
-    | Language / Package | Install | Key export (`export_keys` / `import_keys`) & notes |
-    |:-------------------|:--------|:--------------------------------------------------|
-    | **Python** (`chatxdk`, `import chat_xdk`) | `pip install chatxdk` | Python 3.10+. Supports Juicebox unlock and `export_keys` / `import_keys`. |
-    | **JS / TS (browser)** (`@xdevplatform/chat-xdk`) | `npm install @xdevplatform/chat-xdk juicebox-sdk` | WASM for browsers and Node 18+. Keys stay in Juicebox secure key backup (**no key export**). |
-    | **Node.js (server)** (`@xdevplatform/chat-xdk-server`) | `npm install @xdevplatform/chat-xdk-server` | Server-side `exportKeys` / `importKeys`. Never bundle into a browser app. |
-    | **Go, Rust, .NET 8+ / .NET Framework 4.7.2+, JVM (JDK 8+)** | See [Chat XDK](/xchat/xchat-xdk) | Native bindings supporting `export_keys` / `import_keys`. Go ships prebuilt libraries for macOS (`arm64`, `amd64`) and Linux (`amd64` and `arm64`, both glibc and musl via `-tags musl`). |
-    | **Ruby** (`chat_xdk`, `require "chat_xdk"`) | `gem install chat_xdk` | Ruby 3.0+. Bundles prebuilt native libraries for macOS (`arm64`, `x64`), Linux (`x64`, `arm64`), and Windows (`x64`). Supports Juicebox unlock and `export_keys` / `import_keys`. |
+    | Language and package | Install | Notes |
+    |:---------------------|:--------|:------|
+    | **Python** (`chatxdk`, `import chat_xdk`) | `pip install chatxdk` | Python 3.10+. Supports Juicebox unlock and `export_keys` and `import_keys`. |
+    | **JS and TS (browser)** (`@xdevplatform/chat-xdk`) | `npm install @xdevplatform/chat-xdk juicebox-sdk` | WASM for browsers and Node 18+. Keys stay in Juicebox secure key backup (no key export). |
+    | **Node.js (server)** (`@xdevplatform/chat-xdk-server`) | `npm install @xdevplatform/chat-xdk-server` | Server-side `exportKeys` and `importKeys`. Never bundle into a browser app. |
+    | **Go, Rust, .NET 8+, .NET Framework 4.7.2+, JVM (JDK 8+)** | See [Chat XDK overview](/xchat/chat-xdk/overview) | Native bindings supporting `export_keys` and `import_keys`. Go ships prebuilt libraries for macOS (`arm64`, `amd64`) and Linux (`amd64` and `arm64`, both glibc and musl via `-tags musl`). |
+    | **Ruby** (`chat_xdk`, `require "chat_xdk"`) | `gem install chat_xdk` | Ruby 3.0+. Bundles prebuilt native libraries for macOS (`arm64`, `x64`), Linux (`x64`, `arm64`), and Windows (`x64`). Supports Juicebox unlock and `export_keys` and `import_keys`. |
 
-    There is no PHP binding — run encryption in a small service in a supported language and call it from your app. For REST transport, use the official XDK (`pip install xdk` / `npm install @xdevplatform/xdk`) or any HTTP client.
+    There is no PHP binding. Run encryption in a small service in a supported language and call it from your app. For REST transport, use the official XDK (`pip install xdk` or `npm install @xdevplatform/xdk`) or any HTTP client.
   </Tab>
 </Tabs>
 
@@ -100,7 +100,7 @@ Every `/2/chat/*` and `/2/users/*/public_keys` route requires **user-context aut
     </Warning>
 
     <Note>
-    **Enterprise connected apps require both `dm.read` and `dm.write`** (or OAuth 1.0a **"Read, Write and Direct Messages"**) so X includes your app in the customer's `connected_apps` on `GET /2/users/{id}/public_keys`.
+    **[Connected apps](/xchat/chat-xdk/connected-apps) require both `dm.read` and `dm.write`** (or OAuth 1.0a **"Read, Write and Direct Messages"**) so X includes your app in the user's `connected_apps` on `GET /2/users/{id}/public_keys`.
     </Note>
 
     **Recommended full scope set:**
@@ -137,7 +137,7 @@ Every `/2/chat/*` and `/2/users/*/public_keys` route requires **user-context aut
     | `GET /2/dm_conversations/with/{participant_id}/dm_events` | `GET /2/chat/conversations/{participant_id}/events` | `max_results` is 1–100 with **default 10** (legacy default was 100). Always include `meta.conversation_key_events` in `decrypt_events`. |
     | `GET /2/dm_conversations/{id}/dm_events` | `GET /2/chat/conversations/{id}/events` | Use hyphenated `A-B` in URL paths (never colon `A:B`). Group IDs use `g…`. |
     | `GET /2/dm_events/{event_id}` | *No equivalent* | No lookup by event ID. Persist events from [Real-time events](/xchat/real-time-events) or page `…/events`. |
-    | `POST /2/dm_conversations/with/{participant_id}/messages` | `POST /2/chat/conversations/{participant_id}/keys` *(first contact only)* → `POST /2/chat/conversations/{participant_id}/messages` | Body is an SDK-encrypted, signed payload. Forward `connected_app_conversation_keys` on `/keys` when present (`chat-xdk` v0.8.0+). Returns `201` with `encoded_message_event`. Recipient must have X Chat keys. |
+    | `POST /2/dm_conversations/with/{participant_id}/messages` | `POST /2/chat/conversations/{participant_id}/keys` *(first contact only)* → `POST /2/chat/conversations/{participant_id}/messages` | Body is an SDK-encrypted, signed payload. Returns `201` with `encoded_message_event`. Recipient must have X Chat keys. |
     | `POST /2/dm_conversations/{dm_conversation_id}/messages` | `POST /2/chat/conversations/{id}/messages` | Same as above. |
     | `POST /2/dm_conversations` (group) | `POST /2/chat/conversations/group/initialize` → `POST /2/chat/conversations/group` → `POST …/messages` | Two-step group create with per-member wrapped keys and 2 `action_signatures`. First message is a separate send. |
     | `DELETE /2/dm_events/{event_id}` | `POST /2/chat/conversations/{id}/messages/delete` | Batch `sequence_ids`, explicit `delete_for_all` / `delete_for_self`, signed `action_signatures`, requires conversation ID. |
@@ -150,7 +150,7 @@ Every `/2/chat/*` and `/2/users/*/public_keys` route requires **user-context aut
     |:---------------------|:-------------------|
     | `GET /1.1/direct_messages/events/list.json` | `GET /2/chat/conversations` + `GET /2/chat/conversations/{id}/events` |
     | `GET /1.1/direct_messages/events/show.json` | *No equivalent* — page conversation events |
-    | `POST /1.1/direct_messages/events/new.json` | `POST /2/chat/conversations/{id}/keys` (first contact) + `POST /2/chat/conversations/{id}/messages` (Chat XDK supports `quick_reply` in encrypted message content; no send-side CTA API) |
+    | `POST /1.1/direct_messages/events/new.json` | `POST /2/chat/conversations/{id}/keys` (first contact) + `POST /2/chat/conversations/{id}/messages` (Chat XDK supports `quick_reply` and `ctas` in encrypted message content, see [Sending and receiving](/xchat/chat-xdk/sending-and-receiving)) |
     | `DELETE /1.1/direct_messages/events/destroy.json` | `POST /2/chat/conversations/{id}/messages/delete` |
     | `POST /1.1/direct_messages/indicate_typing.json` | `POST /2/chat/conversations/{id}/typing` (empty body) |
     | `POST /1.1/direct_messages/mark_read.json` | `POST /2/chat/conversations/{id}/read` (empty body marks up to newest; pass `action_signatures` to target a specific event — fields like `seen_until_sequence_id` are ignored) |
@@ -195,7 +195,7 @@ Every `/2/chat/*` and `/2/users/*/public_keys` route requires **user-context aut
   <Tab title="New X Chat endpoints">
     | Category | X Chat API endpoints |
     |:---------|:---------------------|
-    | **Encryption keys** | `GET /2/users/{id}/public_keys` and `GET /2/users/public_keys?ids=` *(return `connected_apps` for accounts with connected enterprise apps)*, `POST /2/users/{id}/public_keys`, `POST /2/chat/conversations/{id}/keys` *(accepts `connected_app_conversation_keys`)* |
+    | **Encryption keys** | `GET /2/users/{id}/public_keys` and `GET /2/users/public_keys?ids=` *(return `connected_apps` for accounts with connected apps)*, `POST /2/users/{id}/public_keys`, `POST /2/chat/conversations/{id}/keys` *(accepts `connected_app_conversation_keys`)* |
     | **Message requests** | `GET /2/chat/message_requests`, `GET /2/chat/message_requests/{id}`, `POST /2/chat/message_requests/{id}/accept` |
     | **Conversation state** | `GET /2/chat/conversations/{id}`, `GET /2/chat/conversations/{id}/pinned_messages`, `POST /2/chat/conversations/{id}/unread`, `POST /2/chat/conversations/{id}/mute`, `POST /2/chat/conversations/{id}/unmute`, `POST /2/chat/conversations/{id}/archive`, `POST /2/chat/conversations/{id}/unarchive`, `DELETE /2/chat/conversations/{id}` (or `POST …/delete`, deletes for you only), `PUT /2/chat/conversations/{id}/message_ttl`, `POST /2/chat/conversations/{id}/message_ttl/remove`, `PUT /2/chat/conversations/{id}/screen_capture` |
     | **Replies, reactions & edits** | Sent as encrypted event types through `POST /2/chat/conversations/{id}/messages` |
@@ -209,75 +209,36 @@ Every `/2/chat/*` and `/2/users/*/public_keys` route requires **user-context aut
     | **Global cross-conversation DM feed** (`GET /2/dm_events`, v1.1 `events/list.json`) | Use X Activity `chat.received` / `chat.sent` for live ingestion; reconcile gaps with `GET /2/chat/conversations?start_time=...` followed by `GET /2/chat/conversations/{id}/events` only for changed conversations. |
     | **Single-event lookup by ID** (`GET /2/dm_events/{id}`, v1.1 `events/show.json`) | Persist events keyed by sequence `id` / `message_id` and `conversation_id` as they arrive, or page the conversation. |
     | **Custom profiles** (`custom_profiles/*`) | No equivalent. |
-    | **Server-side plaintext processing without keys** | Keyword search, moderation, analytics, archiving, and LLM processing require either Enterprise connected apps (for 1:1 conversations) or legitimately held private keys (see [Connected apps and key custody](#4-connected-apps-and-key-custody)). |
-    | **Send-side CTAs** | No documented send-side CTA API (`quick_reply` is supported in the Chat XDK content model). |
+    | **Server-side plaintext processing without keys** | Keyword search, moderation, analytics, archiving, and LLM processing work on servers using [connected apps](/xchat/chat-xdk/connected-apps) for 1:1 conversations or where the account owner holds their own keys on their own infrastructure (see [Key management and connected apps](#4-key-management-and-connected-apps)). |
     | **Messaging accounts without X Chat keys** | Recipients without X Chat keys cannot receive encrypted messages (and nothing falls back to unencrypted). |
   </Tab>
 </Tabs>
 
 ---
 
-## 4. Connected apps and key custody
+## 4. Key management and connected apps
 
-For **Enterprise partners**, X Chat supports **connected apps** (`chat-xdk` **v0.8.0+**), which let your platform read and send **1:1 X Chat conversations** on behalf of connected customer accounts **without collecting customer PINs, exporting customer private keys, or obtaining per-customer key custody approval**. Instead, your backend holds one X Chat key pair belonging to **your app's owner X account**.
+OAuth access and encryption keys are separate control planes. An OAuth token authorizes API calls, while private keys decrypt and sign message contents. See [Handling private keys](/xchat/handling-private-keys) for full security rules.
 
-<Note>
-**Scope:** Connected apps apply to **non-self 1:1 conversations** for Enterprise apps. Group conversations and self-DMs never include connected apps. Non-enterprise apps continue to manage encryption keys on-device (or per dedicated bot account). See [Handling private keys](/xchat/handling-private-keys) for full security rules.
-</Note>
+If your app acts on behalf of users, use **[connected apps](/xchat/chat-xdk/connected-apps)** as the default path. Connected apps let your platform decrypt and send 1:1 messages for a user using only the app owner's own keys and the user's OAuth token. Never ask users to enter their X Chat PIN into your servers or hand over their private keys.
 
 <Warning>
-**Never register new keys (`POST /2/users/{id}/public_keys`) on an account that already uses X Chat.** Each X account has one active identity key. Registering a new keypair replaces the account's previous identity and makes messages encrypted under the old keys unreadable.
+**Never register new keys (`POST /2/users/{id}/public_keys`) silently on an account that already uses X Chat.** Each X account has one active identity key. Registering a new keypair replaces the account's previous identity and makes messages encrypted under the old keys unreadable.
 </Warning>
 
 <Tabs>
-  <Tab title="Enterprise connected apps (1:1s)">
+  <Tab title="Connected apps (recommended default)">
     <Steps>
-      <Step title="Set up your app-owner identity once (on your server)">
-        Give the X account that owns your enterprise app an X Chat key pair (the same kind any X Chat user has), store its private key securely in a KMS / HSM / Secrets Manager, and load it into `chat-xdk` **v0.8.0+** with `import_keys` and `set_identity(app_owner_id, app_owner_key_version)`. Configure a `resolve_public_keys` hook backed by `GET /2/users/{id}/public_keys` so the SDK fetches each user's public keys — and their `connected_apps` — automatically. This single identity covers every customer your app serves.
-
-        ```typescript
-        import { createChat, type PublicKeyRecords } from '@xdevplatform/chat-xdk-server';
-
-        const appChat = await createChat({
-          resolvePublicKeys: async (userIds: string[]): Promise<PublicKeyRecords> => {
-            const records: PublicKeyRecords = {};
-            for (const userId of userIds) {
-              const res = await xApi.get(`/2/users/${userId}/public_keys`);
-              if (res.data?.length) records[userId] = res.data;
-            }
-            return records;
-          },
-        });
-        appChat.importKeys({ keys: appOwnerKeyBytes, signingKeyVersion: appOwnerKeyVersion });
-        appChat.setIdentity({ userId: appOwnerId, signingKeyVersion: appOwnerKeyVersion });
-        ```
+      <Step title="Set up the app owner's keys once">
+        Register X Chat keys for the app owner's account, export the blob into your secret manager, and load it into a dedicated `Chat` instance with `setIdentity({ userId: appOwnerId, signingKeyVersion, clientAppId })`.
       </Step>
 
-      <Step title="Onboard the customer via OAuth (no customer PIN collection)">
-        Have the customer authorize your app through standard OAuth with **`dm.read` and `dm.write`** (or OAuth 1.0a **"Read, Write and Direct Messages"**). Then check `GET /2/users/{id}/public_keys` for the customer's account:
-        - **Keys returned (customer already has X Chat set up):** No further customer action is needed — no PIN prompt, no key export. X automatically includes your app in `connected_apps` on the customer's public-key record.
-        - **No keys returned (customer has never set up X Chat):** Connected apps attach to the customer's public-key record, so their account still needs X Chat keys registered once before encrypted 1:1 chats can work. Ask the customer to open X Chat in the X app or on x.com and create a PIN once (they never share it with you). Alternatively, only if the account has no existing keys, you can register an initial keypair via `POST /2/users/{id}/public_keys` and communicate the PIN to the customer so they can also use X Chat on X.
+      <Step title="Have the user authorize via OAuth">
+        When the user authorizes your app with DM scopes, X automatically adds your app to `connected_apps` in `GET /2/users/{id}/public_keys` for that user. No user PIN or private key is ever collected.
       </Step>
 
-      <Step title="Start or rotate 1:1 conversations and read messages">
-        When starting or rotating a 1:1 conversation, `prepare_conversation_key_change` (`prepareConversationKeyChangeAsync` in JS) automatically inspects both participants' `connected_apps` and returns `connected_app_conversation_keys` (`connectedAppConversationKeys` in JS/Java, `ConnectedAppConversationKeys` in Go/.NET). Always forward `connected_app_conversation_keys` on `POST /2/chat/conversations/{id}/keys` whenever it is non-empty so all connected enterprise apps on both sides keep access.
-
-        To read messages, fetch `GET /2/chat/conversations/{id}/events` (or receive `chat.received` / `chat.sent` webhooks) with the customer's OAuth token and pass the events — including `meta.conversation_key_events` — into `decrypt_events` / `decryptEventsAsync` on `appChat`. No extra parameters are needed.
-      </Step>
-
-      <Step title="Send messages and read receipts as the customer">
-        Pass `connected_app` (`client_app_id` and `sender_id: customer_id`; `connectedApp` in JS) on any of the six message encrypt calls (`encrypt_message`, `encrypt_reply`, `encrypt_forward`, `encrypt_add_reaction`, `encrypt_remove_reaction`, `encrypt_edit`) or `prepare_mark_conversation_read`, then POST with the **customer's OAuth token**:
-
-        ```typescript
-        const payload = appChat.encryptMessage({
-          conversationId: `${customerId}:${businessId}`,
-          text: 'Your order has shipped!',
-          connectedApp: { clientAppId, senderId: businessId },
-        });
-        // POST payload to /2/chat/conversations/{customerId}-{businessId}/messages using the business's OAuth token
-        ```
-
-        The message appears as coming from the customer, and X Chat apps and `chat-xdk` v0.8.0+ verify the connected-app signature automatically against the customer's `connected_apps`.
+      <Step title="Read and send 1:1 messages">
+        Pass `GET /2/users/{id}/public_keys` records through `resolvePublicKeys` or `addPublicKeys`, decrypt 1:1 events with `appChat`, and post `requestBody` from `encryptMessageAsync` using the user's OAuth token. See [Connected apps](/xchat/chat-xdk/connected-apps).
       </Step>
     </Steps>
   </Tab>
@@ -285,30 +246,39 @@ For **Enterprise partners**, X Chat supports **connected apps** (`chat-xdk` **v0
   <Tab title="Architecture by app type">
     | Integration type | Recommended pattern | Never |
     |:-----------------|:--------------------|:------|
-    | **Enterprise B2B platform (1:1 customer care, CRM, social management)** | **Connected apps (`chat-xdk` v0.8.0+):** single app-owner key pair stored in KMS/HSM/Secrets Manager; customers connect via OAuth (`dm.read` + `dm.write` or OAuth 1.0a DM permission). | Collect customer PINs or customer private keys; overwrite existing customer X Chat keys. |
-    | **User-facing web app / agent console (non-enterprise)** | Run `@xdevplatform/chat-xdk` (WASM) in the browser. User enters PIN on-device; keys stay in memory for the session. | Send PIN or keys to your servers; store raw key blobs in `localStorage`. |
-    | **Native mobile / desktop app** | Chat XDK on device with Juicebox secure key backup or an OS-keystore-backed blob. | Sync unencrypted key blobs to your cloud. |
-    | **Dedicated bot account you fully own** | Generate and register keys once; store `export_keys` blob in a secret manager or HSM; load with `import_keys`. | Commit blobs to git, log them, or register per session. |
-    | **Ciphertext-only relay or archive** | Hold no private keys. Store and forward encrypted events (including conversation key-change events); decrypt only where keys legitimately live. | Decrypt on the server "for convenience." |
-    | **Consumer (end-user) accounts** | On-device crypto only. | Collect consumer PINs or private keys on a server. |
+    | **Platform acting for a user** | [Connected app](/xchat/chat-xdk/connected-apps) (`clientAppId` on `setIdentity`) using the app owner's keys and the user's OAuth token | Ask the user for their PIN or private keys |
+    | **Account owner running a self-hosted integration** | Hold the account's own `exportKeys` blob in your own KMS, HSM, or secret manager and load it with `importKeys` | Share that key blob with third parties, commit it to git, or log it |
+    | **Dedicated bot account you own** | Generate and register keys once, store the `exportKeys` blob in a secret manager or HSM, and load with `importKeys` | Commit blobs to git, log them, or register new keys per session |
+    | **User-facing web app or chat console** | Run `@xdevplatform/chat-xdk` (WASM) in the browser so the user enters their PIN on device and keys stay in browser memory | Send the PIN or private keys to your servers, or store raw key blobs in `localStorage` |
+    | **Native mobile or desktop app** | Chat XDK on device with Juicebox secure key backup or an OS keystore | Sync unencrypted key blobs to cloud servers |
+    | **Ciphertext-only relay or archive** | Hold no private keys and forward encrypted events (including conversation key-change events) | Decrypt on the server when the client can decrypt locally |
   </Tab>
 
-  <Tab title="Lifecycle events (connected apps)">
+  <Tab title="Self-hosted account keys (supported alternative)">
+    If an account owner runs their own infrastructure or needs capabilities outside connected-app 1:1 scope (such as groups or message deletes), they can hold their own keys on their own servers:
+
+    <Steps>
+      <Step title="Check whether the account already has keys">
+        Call `GET /2/users/{id}/public_keys` (or batch `GET /2/users/public_keys?ids=...` for up to 100 accounts). If keys are returned, the account already uses X Chat and you must not replace them silently.
+      </Step>
+
+      <Step title="Check chat eligibility before starting a new 1:1">
+        Request `GET /2/users/{id}?user.fields=receives_your_chat` with the sending account's token: `encrypted` means you can start an encrypted chat, `unencrypted` means the pair cannot be encrypted yet, and `none` means you cannot message them.
+      </Step>
+
+      <Step title="Store keys in your own secret store">
+        Use a server binding (`@xdevplatform/chat-xdk-server`, Python, Ruby, Go, .NET, JVM, or Rust) on your own infrastructure, store the `exportKeys()` blob in KMS, HSM, or a secret manager (one secret per account keyed by `user_id` and `public_key_version`), and discard any PIN immediately after a one-time unlock. Never auto-retry a wrong PIN because secure key backup enforces a small, non-renewable wrong-guess budget (`juicebox_config.max_guess_count`) and an edge rate limit of about 30 unlocks per minute per IP.
+      </Step>
+    </Steps>
+  </Tab>
+
+  <Tab title="Key lifecycle events">
     | Event | What happens | Required action |
     |:------|:-------------|:----------------|
-    | **Customer connects your app (existing conversations)** | X adds your app to `connected_apps` on `GET /2/users/{id}/public_keys`. Older *unencrypted* legacy DMs stay readable without keys. Existing *encrypted* 1:1s rotate to include your app going forward when an X Chat client sends/rotates (on `RECIPIENT_KEY_HAS_CHANGED`) or when your app posts a key change via `POST /2/chat/conversations/{id}/keys`. | Ensure your app uses `chat-xdk` v0.8.0+ and forwards `connected_app_conversation_keys` on key setup/rotation. Note that messages encrypted *before* your app was included cannot be decrypted with your app-owner key. |
-    | **Customer disconnects your app (revokes OAuth)** | X removes your app from `connected_apps`. On the next conversation key rotation (triggered by X Chat clients on `RECIPIENT_KEY_HAS_CHANGED` or via `POST /2/chat/conversations/{id}/keys`), the new key excludes your app. | No **Reset Chat** needed for the customer. You retain access to messages encrypted before the rotation, but cannot read messages sent after. |
-    | **Customer connects multiple enterprise apps** | `GET /2/users/{id}/public_keys` returns every connected enterprise app in `connected_apps`. | Pass public-key records straight to `chat-xdk` v0.8.0+ and forward `connected_app_conversation_keys` on key changes so no other connected app loses access. |
-    | **Customer changes PIN or runs Reset Chat** | Changing a PIN does not change keys. If the customer runs **Reset Chat** in the X app, the X Chat client automatically re-includes connected enterprise apps when rotating 1:1 conversations. | Handle `RECIPIENT_KEY_HAS_CHANGED` on send if your cache holds an older key version (re-fetch public keys and rotate, or call `recover_send`). |
-    | **Partner loses or replaces app-owner key** | Messages encrypted under the lost app-owner key become unreadable. | Register a new key pair for your app-owner account and rotate connected customers' 1:1 conversations with `chat-xdk` v0.8.0+ (preserving participants and other connected apps). |
-  </Tab>
-
-  <Tab title="Non-enterprise & direct key setup">
-    If you are building a **dedicated bot account** or a **non-enterprise app** (or an integration outside 1:1 connected apps):
-
-    - **Check keys & eligibility:** Call `GET /2/users/{id}/public_keys` (or batch `GET /2/users/public_keys?ids=...`) and check `GET /2/users/{id}?user.fields=receives_your_chat` (`encrypted`, `unencrypted`, `none`).
-    - **Never auto-retry a wrong PIN:** If you call secure key backup `unlock(pin)` (e.g. to recover your own app-owner or bot keys, or in a client app), Juicebox enforces a small, hardware-enforced, **non-renewable** wrong-guess budget (`juicebox_config.max_guess_count`) and an edge rate limit (~30 unlocks/min per egress IP). Fail closed after one wrong attempt; unlock once and reuse the `Chat` instance or exported blob.
-    - **Storing another user's private keys:** Enterprise connected apps eliminate the need to store customer private keys for 1:1 chats. Any integration that still stores *another account's* private keys directly requires explicit customer authorization, X partner approval, KMS/HSM isolation per tenant, and **Reset Chat** when offboarding.
+    | **User revokes OAuth (connected app)** | API tokens stop working and X removes your app from `connected_apps`. Your app never held the user's private keys. | Clean up stored OAuth tokens and session state for that user. |
+    | **Account owner changes their PIN** | An exported key blob on self-hosted infrastructure keeps working because it does not depend on the PIN. | No action needed. |
+    | **Account owner runs Reset Chat** | A new `public_key_version` is minted and any saved key blob for that account stops matching. | Watch for `public_key_version` changes, stop sending with the old blob, and load the new keys. |
+    | **Owner resets a forgotten PIN or exhausts the guess budget** | Messages encrypted under the old keys become unreadable and `public_key_version` rotates. | Never auto-retry PINs. Re-initialize with the new keys. |
   </Tab>
 </Tabs>
 
@@ -331,19 +301,19 @@ For **Enterprise partners**, X Chat supports **connected apps** (`chat-xdk` **v0
     If your bot only replies to inbound messages, skip this step and reply encrypted with `chat-xdk`. To initiate a new 1:1 conversation with no key yet:
 
     <Steps>
-      <Step title="Fetch and verify both participants' keys (and connected apps)">
-        Fetch both public-key records via `GET /2/users/{id}/public_keys` (or configure `resolve_public_keys` in `chat-xdk` v0.8.0+). The SDK verifies each participant's and connected app's key binding before encrypting.
+      <Step title="Fetch and verify both participants' keys">
+        Fetch both public-key records and call `verify_key_binding` on each before encrypting.
       </Step>
       <Step title="Create and post the conversation key">
-        Call `prepare_conversation_key_change` (rename the SDK's `encrypted_key` field to `encrypted_conversation_key` in `conversation_participant_keys` if constructing the body manually) and `POST /2/chat/conversations/{recipient_id}/keys`. Forward `connected_app_conversation_keys` whenever non-empty so all connected enterprise apps on both sides receive the conversation key. Skip this step when a conversation already has a key — never rotate on every send.
+        Call `prepare_conversation_key_change` (rename the SDK's `encrypted_key` field to `encrypted_conversation_key` in `conversation_participant_keys`) and `POST /2/chat/conversations/{recipient_id}/keys`. Skip this step when a conversation already has a key — never rotate on every send.
       </Step>
       <Step title="Encrypt and send (reuse payload on retry)">
-        Call `encrypt_message` (passing `connected_app` with `client_app_id` and `sender_id` when sending as a connected enterprise app) and `POST /2/chat/conversations/{recipient_id}/messages`. Because the Chat XDK binds `message_id` into the signature, **resend the exact same encrypted payload on retry** — re-encrypting creates a duplicate message. If a send returns `RECIPIENT_KEY_HAS_CHANGED`, re-fetch public keys, rotate the conversation key (or call `recover_send` in `chat-xdk` v0.8.0+), and retry.
+        Call `encrypt_message` and `POST /2/chat/conversations/{recipient_id}/messages`. Because the Chat XDK binds `message_id` into the signature, **resend the exact same encrypted payload on retry** — re-encrypting creates a duplicate message.
       </Step>
     </Steps>
 
     <Note>
-    **Move all services for a brand account together:** While any service still holds an active legacy DM connection for an account through an allowlisted app, new 1:1 chats stay unencrypted and key setup can fail with `403`. Stop all legacy DM calls and subscriptions for that account together when switching.
+    **Move all services for an account together:** While any service still holds an active legacy DM connection for an account through an allowlisted app, new 1:1 chats stay unencrypted and key setup can fail with `403`. Stop all legacy DM calls and subscriptions for that account together when switching.
     </Note>
   </Tab>
 
@@ -373,7 +343,7 @@ For **Enterprise partners**, X Chat supports **connected apps** (`chat-xdk` **v0
 
     - Always pass `meta.conversation_key_events` alongside `data[].encoded_event` into `decrypt_events`, inspect error buckets (`missing_signing_keys`, etc.), and fetch missing keys.
     - There is **no time limit** on reading history — page back with `pagination_token` until `has_more` is `false`.
-    - **Legacy history caveats:** Older unencrypted messages remain readable alongside new encrypted messages without keys, but edits and deletions of older messages, attachments after the first on an older message, and already-expired disappearing messages do not carry over. Because older unencrypted messages lack `conversation_key_version`, `chat-xdk` rejects them by default — opt in deliberately with `set_reject_unverified(false)` and label them unverified in your product.
+    - **Legacy history caveats:** Older unencrypted messages remain readable alongside new encrypted messages without keys, but edits and deletions of older messages, attachments after the first on an older message, and already-expired disappearing messages do not carry over. Starting in Chat XDK **v0.8.0**, legacy unencrypted messages return as plaintext with `verified: false` and no `conversation_key_version` by default, while unencrypted messages sent after a conversation became encrypted are rejected unless you disable `set_reject_unverified(false)`. See [Unencrypted chats](/xchat/chat-xdk/unencrypted-chats).
 
     **Message requests (non-followers)**
 
@@ -403,11 +373,10 @@ For **Enterprise partners**, X Chat supports **connected apps** (`chat-xdk` **v0
 - [ ] User-context tokens on every `/2/chat/*` and `/2/users/*/public_keys` route; App-Only Bearer used **only** on `GET /2/activity/stream`.
 - [ ] OAuth 2.0 apps request `tweet.read users.read dm.read dm.write media.write offline.access` and verify media download succeeds (`media.write`). OAuth 1.0a apps have **"Read, Write and Direct Messages"** and a plan to move to OAuth 2.0 before January 31, 2027.
 
-**Connected apps & key security**
-- [ ] **`chat-xdk` upgraded to v0.8.0+** with `resolve_public_keys` configured against `GET /2/users/{id}/public_keys`.
-- [ ] **Enterprise connected apps (1:1s):** Single app-owner X Chat key pair generated once and stored in KMS / HSM / Secrets Manager (`import_keys` + `set_identity(app_owner_id, key_version)`); zero customer PINs or customer private keys collected or stored; `connected_app_conversation_keys` forwarded on `POST /2/chat/conversations/{id}/keys`; `connected_app` (`client_app_id`, `sender_id`) passed on sends and read receipts; `RECIPIENT_KEY_HAS_CHANGED` handled via key rotation (`recover_send`).
-- [ ] Uninitialized customer accounts (no public keys returned) are directed to set up an X Chat PIN once in the X app/web (or initialized once via API only when no keys exist — never overwrite existing customer keys).
-- [ ] Zero PINs or private keys in databases, env vars, logs, or APM; any direct Juicebox `unlock()` fails closed after one wrong attempt with no auto-retry. For non-enterprise apps, keep end-user crypto on-device per [Handling private keys](/xchat/handling-private-keys).
+**Key management and security**
+- [ ] Key architecture chosen per [Handling private keys](/xchat/handling-private-keys): apps acting for users use [connected apps](/xchat/chat-xdk/connected-apps) instead of collecting PINs or private keys.
+- [ ] No code path silently registers new keys on an account that already has keys.
+- [ ] Zero PINs or private keys in databases, env vars, logs, or APM. Any Juicebox `unlock()` call fails closed after one wrong attempt with no auto-retry, and self-hosted accounts monitor `public_key_version` changes.
 
 **End-to-end & cutover**
 - [ ] Tested: `:` → `-` URL conversion, new 1:1 conversation key setup, encrypted send & idempotent retry, `chat.received` / `chat.sent` / `chat.conversation.join` delivery & deduplication, encrypted media round-trip, message request accept, group create, and mark read.
@@ -425,7 +394,7 @@ For **Enterprise partners**, X Chat supports **connected apps** (`chat-xdk` **v0
 | `400` `encryption-required` | Plaintext sent into a chat that can be encrypted (or a group). | Set up conversation keys if none exist (`POST /2/chat/conversations/{id}/keys`), then send encrypted with `chat-xdk`. |
 | `400` `xchat-setup-required` | Sending account has no X Chat keys yet. | Complete key setup for the sending account before sending. |
 | `400` `recipient-xchat-setup-required` | Recipient has no X Chat keys (no unencrypted fallback). | Check recipients first with `GET /2/users/public_keys?ids=...` (or `user.fields=receives_your_chat`) and retry only after they set up X Chat. |
-| `400` `RECIPIENT_KEY_HAS_CHANGED` | A participant rotated keys, or a connected enterprise app was added or removed on either side of a 1:1 conversation. | Re-fetch `GET /2/users/{id}/public_keys`, rotate the conversation key via `POST /2/chat/conversations/{id}/keys` forwarding `connected_app_conversation_keys` (or call `recover_send` in `chat-xdk` v0.8.0+), then re-encrypt and retry. |
+| `400` `RECIPIENT_KEY_HAS_CHANGED` | A participant rotated keys, or a connected app was added or removed on either side of a 1:1 conversation. | On a direct-account session, re-fetch `GET /2/users/{id}/public_keys` and rotate the conversation key via `POST /2/chat/conversations/{id}/keys` forwarding `connected_app_conversation_keys` (or call `recoverSend` in `chat-xdk` v0.8.0+), then re-encrypt and retry. |
 | `400` `INVALID_IDENTITY_KEY_PAIR` | On `POST …/keys`, a participant's `public_key_version` changed. | Re-fetch `GET /2/users/{id}/public_keys`, rebuild with `prepare_conversation_key_change`, and retry once. |
 | `400` `ContentsTooLarge` | Encrypted payload exceeds **20 KB** (~11,000 plaintext bytes). | Split or truncate long messages before calling `encrypt_message`. |
 | `400` `invalid-request` | Validation error, signature/key mismatch, missing public key on group create, or `pagination_token` reused with changed filters. | Fix request parameters; do not retry unchanged. |
@@ -447,15 +416,15 @@ For SDK-specific cryptography, backup recovery, and decryption issues, see [Fix 
 
 <Tabs>
   <Tab title="Encrypted path, connected apps & allowlist">
-    To test Enterprise connected apps and the encrypted path before December 31, 2026, send your testing or staging **app ID** along with the **test accounts** you plan to use (sender, test business account, and app-owner account) to your X account representative so testing access can be enabled.
+    To test [connected apps](/xchat/chat-xdk/connected-apps) and the encrypted path before December 31, 2026, send your testing or staging **app ID** along with the **test accounts** you plan to use (sender, test business account, and app-owner account) to your X account representative so testing access can be enabled.
 
     The legacy DM allowlist is tracked **per app ID, not per project**. While an account has an active legacy DM connection through *any* allowlisted app (on **either** side of the chat), new 1:1 chats stay unencrypted and `POST /2/chat/conversations/{id}/keys` can fail with a `403` mentioning follows even when follows are not the issue.
 
     <Steps>
       <Step title="Prepare your app-owner and clean test accounts">
-        Ensure your app-owner X account has X Chat keys registered, use clean test accounts on both sides that are not connected to a production allowlisted legacy DM app, and authorize your test business account with `dm.read` and `dm.write` (or OAuth 1.0a **"Read, Write and Direct Messages"**).
+        Ensure your app-owner X account has X Chat keys registered, use clean test accounts on both sides that have never been connected to your production legacy DM integration, and authorize your test business account with `dm.read` and `dm.write` (or OAuth 1.0a **"Read, Write and Direct Messages"**).
       </Step>
-      <Step title="Verify connected_apps and encryption eligibility">
+      <Step title="Verify connected_apps and encryption eligibility first">
         Call `GET /2/users/{business_id}/public_keys` to confirm your app appears in `connected_apps`, and call `GET /2/users/{id}?user.fields=receives_your_chat` to confirm the pair returns `encrypted`.
       </Step>
       <Step title="Never loop on the 403 or re-register keys">

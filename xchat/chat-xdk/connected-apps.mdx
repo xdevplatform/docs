@@ -1,0 +1,295 @@
+---
+title: "Build connected apps without sharing private keys"
+sidebarTitle: Connected apps
+description: "Participate in a user's 1:1 X Chat conversations using the app owner's keys, clientAppId on setIdentity, automatic sender inference, and skippedConnectedApps."
+keywords: ["connected apps", "clientAppId", "skippedConnectedApps", "senderId", "connected_app_conversation_keys", "Chat XDK", "v0.8.0"]
+---
+
+A **connected app** lets your platform read and send 1:1 X Chat messages for a user without ever asking the user for their private keys or encryption PIN. Connected apps (added in Chat XDK **v0.8.0**) are the recommended default for any third-party app acting on behalf of a user.
+
+---
+
+## How connected apps work
+
+1. The app owner registers X Chat public keys for the app owner's own X account and keeps those keys in your server's secret store.
+2. The user authorizes your app through OAuth with DM access (`dm.read` and `dm.write`).
+3. X automatically includes your connected app in `GET /2/users/{id}/public_keys` under `connected_apps` for that user.
+4. When any client starts or rotates a non-self 1:1 conversation with the user, the Chat XDK automatically wraps a copy of the conversation key to your connected app and includes `connected_app_conversation_keys` in `requestBody`.
+5. Your app decrypts the user's 1:1 messages with the app owner's identity key and signs outbound 1:1 messages as the connected app, posting them to the X API with the user's OAuth token.
+6. If the user revokes OAuth access, X removes your app from `connected_apps` and stops your API tokens. The user never shared their root private keys or PIN.
+
+Connected apps apply only to **non-self 1:1 encrypted conversations**. Group conversations, self-DMs, and unencrypted messages never include connected apps.
+
+---
+
+## Set up a connected-app session
+
+Load the **app owner's** private keys into a dedicated `Chat` instance and pass `clientAppId` (`client_app_id` in Python, Rust, and Ruby, `ClientAppID` in Go, or `ClientAppId` in C#) to `setIdentity`. Never load the connected user's private keys.
+
+`clientAppId` is your X Developer App's numeric application ID from the X Developer Portal. It matches the `client_app_id` field that X publishes under `connected_apps` in `GET /2/users/{id}/public_keys` after a user authorizes your app.
+
+Connected-app mode applies to the **entire `Chat` session**. If the app owner also sends direct messages as its own account, rotates conversation keys, or manages groups, create a second `Chat` instance without `clientAppId`.
+
+<Tabs>
+  <Tab title="TypeScript">
+    ```typescript
+    import { createChat, type PublicKeyRecords } from "@xdevplatform/chat-xdk-server";
+
+    async function fetchPublicKeys(userIds: string[]): Promise<PublicKeyRecords> {
+      const records: PublicKeyRecords = {};
+      for (const userId of userIds) {
+        const res = await xApi.get(`/2/users/${userId}/public_keys`);
+        if (res.data?.length) records[userId] = res.data;
+      }
+      return records;
+    }
+
+    const appChat = await createChat({ resolvePublicKeys: fetchPublicKeys });
+    appChat.importKeys({
+      keys: appOwnerKeyBytes,
+      signingKeyVersion: appOwnerKeyVersion,
+    });
+    appChat.setIdentity({
+      userId: appOwnerId,
+      signingKeyVersion: appOwnerKeyVersion,
+      clientAppId, // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
+    });
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    from chat_xdk import Chat, ImportKeysParams, SetIdentityParams
+
+    def fetch_public_keys(user_ids: list[str]) -> dict:
+        records = {}
+        for user_id in user_ids:
+            resp = x_api.get(f"/2/users/{user_id}/public_keys")
+            if resp.get("data"):
+                records[user_id] = resp["data"]
+        return records
+
+    app_chat = Chat()
+    app_chat.set_resolve_public_keys(fetch_public_keys)
+    app_chat.import_keys(
+        ImportKeysParams(app_owner_key_bytes, signing_key_version=app_owner_key_version)
+    )
+    app_chat.set_identity(
+        SetIdentityParams(
+            app_owner_id,
+            app_owner_key_version,
+            client_app_id=client_app_id,  # The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
+        )
+    )
+    ```
+  </Tab>
+  <Tab title="Go">
+    ```go
+    appChat := chatxdk.New()
+    defer appChat.Close()
+
+    appChat.SetResolvePublicKeys(fetchPublicKeys)
+    if err := appChat.ImportKeys(chatxdk.ImportKeysParams{
+        Keys:              appOwnerKeyBytes,
+        SigningKeyVersion: appOwnerKeyVersion,
+    }); err != nil {
+        log.Fatal(err)
+    }
+    if err := appChat.SetIdentity(chatxdk.SetIdentityParams{
+        UserID:            appOwnerID,
+        SigningKeyVersion: appOwnerKeyVersion,
+        ClientAppID:       clientAppID, // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
+    }); err != nil {
+        log.Fatal(err)
+    }
+    ```
+  </Tab>
+  <Tab title="Rust">
+    ```rust
+    use chat_xdk_core::{ChatCore, ImportKeysParams, SetIdentityParams};
+
+    let app_chat = ChatCore::new();
+    app_chat.set_resolve_public_keys(Some(public_key_hook));
+    app_chat.import_keys(
+        &ImportKeysParams::new(app_owner_key_bytes)
+            .with_signing_key_version(app_owner_key_version),
+    )?;
+    app_chat.set_identity(
+        &SetIdentityParams::new(app_owner_id, app_owner_key_version)
+            .with_client_app_id(client_app_id), // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
+    )?;
+    ```
+  </Tab>
+  <Tab title="C#">
+    ```csharp
+    using var appChat = new Chat();
+    appChat.ResolvePublicKeys = FetchPublicKeysAsync;
+    appChat.ImportKeys(new ImportKeysParams(appOwnerKeyBytes)
+    {
+        SigningKeyVersion = appOwnerKeyVersion,
+    });
+    appChat.SetIdentity(new SetIdentityParams(appOwnerId, appOwnerKeyVersion)
+    {
+        ClientAppId = clientAppId, // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
+    });
+    ```
+  </Tab>
+  <Tab title="Java">
+    ```java
+    try (Chat appChat = new Chat()) {
+        appChat.setResolvePublicKeys(publicKeyResolver);
+        appChat.importKeys(new ImportKeysParams(appOwnerKeyBytes, appOwnerKeyVersion));
+        SetIdentityParams identity = new SetIdentityParams(appOwnerId, appOwnerKeyVersion);
+        identity.clientAppId = clientAppId; // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
+        appChat.setIdentity(identity);
+    }
+    ```
+  </Tab>
+  <Tab title="Ruby">
+    ```ruby
+    ChatXdk::Chat.open do |app_chat|
+      app_chat.set_resolve_public_keys { |ids| fetch_public_keys(ids) }
+      app_chat.import_keys(
+        ChatXdk::ImportKeysParams.new(
+          keys: app_owner_key_bytes,
+          signing_key_version: app_owner_key_version
+        )
+      )
+      app_chat.set_identity(
+        ChatXdk::SetIdentityParams.new(
+          user_id: app_owner_id,
+          signing_key_version: app_owner_key_version,
+          client_app_id: client_app_id # The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
+        )
+      )
+    end
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## How sender inference and `senderId` work
+
+When you send a message or prepare a read receipt in connected-app mode, you pass the 1:1 conversation pair (`peerId:connectedUserId` or `peerId-connectedUserId`). Do not pass a bare single user ID because the SDK needs both participant IDs to inspect their public-key records.
+
+The SDK determines who the message is sent as using these rules:
+
+1. It splits the 1:1 conversation ID into its two distinct participants and loads their latest verified public-key records.
+2. It checks which participant's `connected_apps` list contains a valid, key-binding-verified entry matching your `clientAppId` and `ownerId`.
+3. If exactly one participant authorizes your connected app (the normal case), the SDK selects that participant automatically. Leave `senderId` omitted.
+4. If **both** participants in the 1:1 authorize the same connected app, the SDK throws `InvalidInput` and asks you to pass `senderId` to choose which account to act for.
+5. Any explicit `senderId` must still be one of the two participants in the 1:1, must list your `clientAppId` with a valid key binding for `ownerId`, and cannot be the app owner (`ownerId`).
+
+In connected-app mode, the SDK never falls back to sending as the app owner.
+
+### Sync vs async in connected-app mode
+
+- **JavaScript, TypeScript, and C# (.NET):** Use the `*Async` methods (`encryptMessageAsync`, `encryptReplyAsync`, `encryptForwardAsync`, `encryptAddReactionAsync`, `encryptRemoveReactionAsync`, `encryptEditAsync`, `prepareMarkConversationReadAsync`) so the SDK calls `resolvePublicKeys` if either participant's keys are not loaded yet. Synchronous calls use only already-stored keys (from `addPublicKeys` or prior `decryptEvents` calls) and throw `InvalidInput` if either participant is missing.
+- **Python, Go, Rust, Java, and Ruby:** The regular methods invoke `resolve_public_keys` automatically when set.
+
+---
+
+## End-to-end connected-app flow
+
+### 1. Any client starts or rotates the 1:1 conversation
+
+When either participant calls `prepareConversationKeyChangeAsync` on a direct-account session (without `clientAppId`), the SDK wraps the conversation key for both participants and for any valid connected apps on either participant's public-key record. Broken connected-app entries never block the 1:1 and are reported in `prep.skippedConnectedApps`.
+
+```typescript
+const prep = await peerChat.prepareConversationKeyChangeAsync({
+  conversationId: `${peerId}:${connectedUserId}`,
+});
+
+if (prep.skippedConnectedApps?.length) {
+  console.warn("Skipped invalid connected apps:", prep.skippedConnectedApps);
+}
+
+await xApi.post(
+  `/2/chat/conversations/${prep.restConversationId}/keys`,
+  prep.requestBody,
+);
+```
+
+### 2. Read the user's 1:1 messages in the connected app
+
+Fetch events with the **connected user's OAuth token** and pass `meta.conversation_key_events` together with `data[].encoded_event` into `decryptEventsAsync` on `appChat`. No special connected-app parameters are needed to decrypt.
+
+```typescript
+const page = await xApiAsUser.get(
+  `/2/chat/conversations/${peerId}-${connectedUserId}/events`,
+);
+const rawEvents = [
+  ...(page.meta?.conversation_key_events ?? []),
+  ...(page.data ?? []).map((item) => item.encoded_event),
+];
+
+const { events } = await appChat.decryptEventsAsync({ events: rawEvents });
+for (const item of events) {
+  if (item.event.type === "message") {
+    console.log(item.event.senderId, item.event.content?.text);
+  }
+}
+```
+
+### 3. Send a message as the user
+
+Call `encryptMessageAsync` (or any other message encrypt method) on `appChat` and post `requestBody` with the **connected user's OAuth token**.
+
+```typescript
+const conversationId = `${peerId}:${connectedUserId}`;
+
+// The SDK infers connectedUserId from the two participants' public keys.
+const payload = await appChat.encryptMessageAsync({
+  conversationId,
+  text: "Your order has shipped.",
+});
+await xApiAsUser.post(
+  `/2/chat/conversations/${payload.restConversationId}/messages`,
+  payload.requestBody,
+);
+```
+
+To prepare a read receipt in connected-app mode, call `prepareMarkConversationReadAsync` (or `prepareMarkConversationRead` with preloaded public keys) and post `readAction.requestBody` to `/2/chat/conversations/${readAction.restConversationId}/read` with the connected user's OAuth token:
+
+```typescript
+const readAction = await appChat.prepareMarkConversationReadAsync({
+  conversationId,
+  seenUntilSequenceId: lastSequenceId,
+});
+```
+
+<Note>
+Sending connected-app read receipts through `POST /2/chat/conversations/{id}/read` requires an X API update that is currently in progress.
+</Note>
+
+### 4. Recipients verify with no extra code
+
+On either participant's side, `decryptEventsAsync` and `decryptEvent` verify connected-app signatures automatically as long as the connected user's public-key record (from `GET /2/users/{id}/public_keys`) was loaded through `resolvePublicKeys`, `addPublicKeys`, or `signingKeys`.
+
+```typescript
+const event = peerChat.decryptEvent({ eventB64 });
+// event.type === "message"
+// event.verified === true
+// event.senderId === connectedUserId
+```
+
+---
+
+## Supported and unsupported actions
+
+| Action | Connected-app mode behavior |
+|:-------|:----------------------------|
+| **Decrypting 1:1 history and live events** (`decryptEvents`, `decryptEventsAsync`, `decryptEvent`, `decryptFile`, `fileDecryptor`, `addConversationKeys`) | Supported. |
+| **Sending 1:1 messages** (`encryptMessage`, `encryptReply`, `encryptForward`, `encryptAddReaction`, `encryptRemoveReaction`, `encryptEdit`, plus `*Async` and `encryptFile`, `fileEncryptor`) | Supported for non-self 1:1 conversations. Rejects groups, self-DMs, and bare user IDs. |
+| **Recovering from an out-of-date key** (`recoverSend` with `conversationKeyOutOfDate`) | Supported. |
+| **1:1 read receipts** (`prepareMarkConversationRead`, `prepareMarkConversationReadAsync`) | The SDK builds `requestBody` and `restConversationId` for `POST /2/chat/conversations/{id}/read`. Sending connected-app read receipts through the X API requires an X API update that is in progress. |
+| **Message deletes** (`prepareMessageDelete`) | Not supported. Throws `InvalidInput`. |
+| **Conversation key creation and rotation** (`prepareConversationKeyChange`, `recoverSend` with `recipientKeyChanged`) | Not supported. Throws `InvalidInput`. |
+| **All group actions** (`prepareGroupCreate`, `prepareGroupMembersChange`, `prepareGroupMembersRemove`, `prepareGroupLeave`, `prepareGroupTitleChange`, `prepareGroupDescriptionChange`, `prepareGroupAvatarChange`, `prepareGroupAdminsAdd`, `prepareGroupAdminsRemove`, `prepareGroupInviteEnable`, `prepareGroupInviteDisable`, `prepareGroupJoinRequest`, `prepareGroupJoinReject`) | Not supported. Throws `InvalidInput`. |
+| **All conversation settings** (`prepareMessageTtlChange`, `prepareMessageTtlRemove`, `prepareConversationMute`, `prepareConversationArchive`, `prepareScreenCapture`) | Not supported. Throws `InvalidInput`. |
+
+---
+
+## Alternative: holding an account's own keys
+
+If a user runs their own self-hosted integration (or needs groups, key-change prepares, message deletes, or conversation settings), see [Hold an account's own keys](/xchat/chat-xdk/setup-and-identity#alternative-hold-an-accounts-own-keys-no-clientappid).
