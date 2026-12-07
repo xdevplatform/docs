@@ -10,7 +10,7 @@ import { LegacyDmFaqRedirect } from '/snippets/legacy-dm-faq-redirect.mdx';
 Moving from Legacy Direct Messages (`v1.1 direct_messages/*`, `v2 /2/dm_events`, `/2/dm_conversations`, and Account Activity DM webhooks) to the **X Chat API** (`/2/chat/*`) is an architectural change, not a URL swap. X routes only ciphertext. Encryption, decryption, and signing run in your client using the **[Chat XDK](/xchat/chat-xdk/overview)**.
 
 <Warning>
-**Cutover deadline: December 9, 2026.** December 9, 2026 is the last day to move off legacy Direct Messages. After December 9, X stops accepting new unencrypted DMs, legacy webhooks stop sending unencrypted DM events, and `/2/chat/*` is the only API for DMs.
+**Cutover deadline: December 31, 2026.** December 31, 2026 is the last day to move off legacy Direct Messages. Starting **January 1, 2027 at 00:00:00 UTC**, all chats are encrypted — X stops accepting new unencrypted DMs, legacy webhooks stop sending unencrypted DM events, and `/2/chat/*` is the only API to send and read Direct Messages.
 
 Existing conversations are upgraded on X's side — you do **not** need to migrate or archive your existing DM history. Contact your X account representative if you have blockers or need engineering assistance with your migration timeline.
 </Warning>
@@ -30,7 +30,7 @@ Existing conversations are upgraded on X's side — you do **not** need to migra
   </Card>
 </CardGroup>
 
-<Accordion title="What is being retired on December 9, 2026?">
+<Accordion title="What is being retired on December 31, 2026?">
   - **v1.1 Direct Messages:** `direct_messages/*` (events, typing indicator, mark read, welcome messages, DM media) and `custom_profiles/*`
   - **v2 Direct Messages:** `/2/dm_events`, `/2/dm_events/{id}`, and `/2/dm_conversations/*` (including DM media)
   - **Legacy DM media uploads:** `media/upload` with `media_category=dm_*`
@@ -98,6 +98,10 @@ Every `/2/chat/*` and `/2/users/*/public_keys` route requires **user-context aut
     <Warning>
     **Media download requires `media.write`, not `dm.read`.** Request `media.write` even if your integration only downloads attachments. Users who previously authorized legacy DMs without `media.write` must re-authorize.
     </Warning>
+
+    <Note>
+    **[Connected apps](/xchat/chat-xdk/connected-apps) require both `dm.read` and `dm.write`** (or OAuth 1.0a **"Read, Write and Direct Messages"**) so X includes your app in the user's `connected_apps` on `GET /2/users/{id}/public_keys`.
+    </Note>
 
     **Recommended full scope set:**
 
@@ -191,7 +195,7 @@ Every `/2/chat/*` and `/2/users/*/public_keys` route requires **user-context aut
   <Tab title="New X Chat endpoints">
     | Category | X Chat API endpoints |
     |:---------|:---------------------|
-    | **Encryption keys** | `GET /2/users/{id}/public_keys`, `GET /2/users/public_keys?ids=`, `POST /2/users/{id}/public_keys`, `POST /2/chat/conversations/{id}/keys` |
+    | **Encryption keys** | `GET /2/users/{id}/public_keys` and `GET /2/users/public_keys?ids=` *(return `connected_apps` for accounts with connected apps)*, `POST /2/users/{id}/public_keys`, `POST /2/chat/conversations/{id}/keys` *(accepts `connected_app_conversation_keys`)* |
     | **Message requests** | `GET /2/chat/message_requests`, `GET /2/chat/message_requests/{id}`, `POST /2/chat/message_requests/{id}/accept` |
     | **Conversation state** | `GET /2/chat/conversations/{id}`, `GET /2/chat/conversations/{id}/pinned_messages`, `POST /2/chat/conversations/{id}/unread`, `POST /2/chat/conversations/{id}/mute`, `POST /2/chat/conversations/{id}/unmute`, `POST /2/chat/conversations/{id}/archive`, `POST /2/chat/conversations/{id}/unarchive`, `DELETE /2/chat/conversations/{id}` (or `POST …/delete`, deletes for you only), `PUT /2/chat/conversations/{id}/message_ttl`, `POST /2/chat/conversations/{id}/message_ttl/remove`, `PUT /2/chat/conversations/{id}/screen_capture` |
     | **Replies, reactions & edits** | Sent as encrypted event types through `POST /2/chat/conversations/{id}/messages` |
@@ -390,6 +394,7 @@ If your app acts on behalf of users, use **[connected apps](/xchat/chat-xdk/conn
 | `400` `encryption-required` | Plaintext sent into a chat that can be encrypted (or a group). | Set up conversation keys if none exist (`POST /2/chat/conversations/{id}/keys`), then send encrypted with `chat-xdk`. |
 | `400` `xchat-setup-required` | Sending account has no X Chat keys yet. | Complete key setup for the sending account before sending. |
 | `400` `recipient-xchat-setup-required` | Recipient has no X Chat keys (no unencrypted fallback). | Check recipients first with `GET /2/users/public_keys?ids=...` (or `user.fields=receives_your_chat`) and retry only after they set up X Chat. |
+| `400` `RECIPIENT_KEY_HAS_CHANGED` | A participant rotated keys, or a connected app was added or removed on either side of a 1:1 conversation. | On a direct-account session, re-fetch `GET /2/users/{id}/public_keys` and rotate the conversation key via `POST /2/chat/conversations/{id}/keys` forwarding `connected_app_conversation_keys` (or call `recoverSend` in `chat-xdk` v0.8.0+), then re-encrypt and retry. |
 | `400` `INVALID_IDENTITY_KEY_PAIR` | On `POST …/keys`, a participant's `public_key_version` changed. | Re-fetch `GET /2/users/{id}/public_keys`, rebuild with `prepare_conversation_key_change`, and retry once. |
 | `400` `ContentsTooLarge` | Encrypted payload exceeds **20 KB** (~11,000 plaintext bytes). | Split or truncate long messages before calling `encrypt_message`. |
 | `400` `invalid-request` | Validation error, signature/key mismatch, missing public key on group create, or `pagination_token` reused with changed filters. | Fix request parameters; do not retry unchanged. |
@@ -410,17 +415,17 @@ For SDK-specific cryptography, backup recovery, and decryption issues, see [Fix 
 ### Testing before cutover
 
 <Tabs>
-  <Tab title="Encrypted path & allowlist">
-    To test the encrypted path before December 9, 2026, send your testing or staging **app ID** to your X account representative.
+  <Tab title="Encrypted path, connected apps & allowlist">
+    To test [connected apps](/xchat/chat-xdk/connected-apps) and the encrypted path before December 31, 2026, send your testing or staging **app ID** along with the **test accounts** you plan to use (sender, test business account, and app-owner account) to your X account representative so testing access can be enabled.
 
     The legacy DM allowlist is tracked **per app ID, not per project**. While an account has an active legacy DM connection through *any* allowlisted app (on **either** side of the chat), new 1:1 chats stay unencrypted and `POST /2/chat/conversations/{id}/keys` can fail with a `403` mentioning follows even when follows are not the issue.
 
     <Steps>
-      <Step title="Use clean test accounts on both sides">
-        Test with X accounts on both sides that have never been connected to your production legacy DM integration.
+      <Step title="Prepare your app-owner and clean test accounts">
+        Ensure your app-owner X account has X Chat keys registered, use clean test accounts on both sides that have never been connected to your production legacy DM integration, and authorize your test business account with `dm.read` and `dm.write` (or OAuth 1.0a **"Read, Write and Direct Messages"**).
       </Step>
-      <Step title="Verify encryption eligibility first">
-        Call `GET /2/users/{id}?user.fields=receives_your_chat` and confirm the pair returns `encrypted`.
+      <Step title="Verify connected_apps and encryption eligibility first">
+        Call `GET /2/users/{business_id}/public_keys` to confirm your app appears in `connected_apps`, and call `GET /2/users/{id}?user.fields=receives_your_chat` to confirm the pair returns `encrypted`.
       </Step>
       <Step title="Never loop on the 403 or re-register keys">
         If `POST …/keys` returns `403`, stop retrying and verify neither test account is connected to an allowlisted legacy DM app.
