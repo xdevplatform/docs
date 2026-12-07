@@ -39,7 +39,7 @@ If `POST /2/chat/conversations/{id}/messages` fails because the conversation key
       // `restConversationId` is already in REST form (`A-B` for 1:1, `g...` for groups).
       resolveConversationKeys: async (restConversationId, keyVersions) => {
         const qs = keyVersions.length ? `?key_versions=${keyVersions.join(",")}` : "";
-        const res = await xApiAsBusiness.get(
+        const res = await xApiAsUser.get(
           `/2/chat/conversations/${restConversationId}/keys${qs}`,
         );
         return res.data ?? [];
@@ -49,10 +49,10 @@ If `POST /2/chat/conversations/{id}/messages` fails because the conversation key
     appChat.setIdentity({
       userId: appOwnerId,
       signingKeyVersion: appOwnerKeyVersion,
-      clientAppId, // The connected app's client ID. Turns on connected-app mode for this session and infers the business sender, so the business never shares its keys or PIN.
+      clientAppId, // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
     });
 
-    const conversationId = `${customerId}:${businessId}`;
+    const conversationId = `${peerId}:${connectedUserId}`;
 
     // Cold cache: fetches the conversation's latest key automatically.
     const payload = await appChat.encryptMessageAsync({
@@ -71,7 +71,7 @@ If `POST /2/chat/conversations/{id}/messages` fails because the conversation key
         conversationId,
         text: "Hello!",
       });
-      await xApiAsBusiness.post(
+      await xApiAsUser.post(
         `/2/chat/conversations/${retried.restConversationId}/messages`,
         retried.requestBody,
       );
@@ -91,7 +91,7 @@ If `POST /2/chat/conversations/{id}/messages` fails because the conversation key
 
     def resolve_conversation_keys(rest_conversation_id: str, key_versions: list[str]):
         qs = f"?key_versions={','.join(key_versions)}" if key_versions else ""
-        resp = x_api_as_business.get(f"/2/chat/conversations/{rest_conversation_id}/keys{qs}")
+        resp = x_api_as_user.get(f"/2/chat/conversations/{rest_conversation_id}/keys{qs}")
         return resp.get("data") or []
 
     app_chat = Chat()
@@ -104,18 +104,18 @@ If `POST /2/chat/conversations/{id}/messages` fails because the conversation key
         SetIdentityParams(
             app_owner_id,
             app_owner_key_version,
-            client_app_id=client_app_id,  # The connected app's client ID. Turns on connected-app mode for this session and infers the business sender, so the business never shares its keys or PIN.
+            client_app_id=client_app_id,  # The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
         )
     )
 
-    conversation_id = f"{customer_id}:{business_id}"
+    conversation_id = f"{peer_id}:{connected_user_id}"
 
     recovery = app_chat.recover_send(
         RecoverSendParams(conversation_id, SendProblem.CONVERSATION_KEY_OUT_OF_DATE)
     )
     if recovery["action"] == "reencrypt":
         retried = app_chat.encrypt_message(EncryptMessageParams(conversation_id, "Hello!"))
-        x_api_as_business.post(
+        x_api_as_user.post(
             f"/2/chat/conversations/{retried.rest_conversation_id}/messages",
             dict(retried.request_body),
         )
@@ -130,7 +130,7 @@ If `POST /2/chat/conversations/{id}/messages` fails because the conversation key
 Calling `prepareConversationKeyChange` (or `prepareConversationKeyChangeAsync` in JavaScript and .NET) generates a fresh 32-byte conversation key, encrypts it for every participant, and signs the key change in one call.
 
 <Note>
-Key-change prepares require a direct-account `Chat` session **without** `clientAppId` (such as a customer client, a business running its own self-hosted server, or a project-owned bot). Calling `prepareConversationKeyChange` on a connected-app session throws `InvalidInput`.
+Key-change prepares require a direct-account `Chat` session **without** `clientAppId` (such as a user client, a self-hosted server for your own account, or a project-owned bot). Calling `prepareConversationKeyChange` on a connected-app session throws `InvalidInput`.
 </Note>
 
 - **New 1:1 conversation:** Omit `conversationId` if you pass `publicKeys` for both users so the SDK derives the canonical `min:max` ID. If you omit `publicKeys` and use stored keys or `resolvePublicKeys`, pass `conversationId` (`userA:userB`, `userA-userB`, or the recipient's bare user ID).

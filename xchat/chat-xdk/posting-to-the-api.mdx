@@ -27,7 +27,7 @@ Never serialize `PreparedConversationChange.conversationKey` into an HTTP reques
 
 ## Post `requestBody` across bindings
 
-The examples below show the default connected-app setup (`appChat` configured with `clientAppId`) posting a 1:1 message with the business's OAuth token. Direct-account sessions (without `clientAppId`) post `requestBody` the exact same way using the account's own OAuth token.
+The examples below show the default connected-app setup (`appChat` configured with `clientAppId`) posting a 1:1 message with the connected user's OAuth token. Direct-account sessions (without `clientAppId`) post `requestBody` the exact same way using the account's own OAuth token.
 
 <Tabs>
   <Tab title="TypeScript">
@@ -39,14 +39,14 @@ The examples below show the default connected-app setup (`appChat` configured wi
     appChat.setIdentity({
       userId: appOwnerId,
       signingKeyVersion: appOwnerKeyVersion,
-      clientAppId, // The connected app's client ID. Turns on connected-app mode for this session and infers the business sender, so the business never shares its keys or PIN.
+      clientAppId, // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
     });
 
     const payload = await appChat.encryptMessageAsync({
-      conversationId: `${customerId}:${businessId}`,
+      conversationId: `${peerId}:${connectedUserId}`,
       text: "Hello!",
     });
-    await xApiAsBusiness.post(
+    await xApiAsUser.post(
       `/2/chat/conversations/${payload.restConversationId}/messages`,
       payload.requestBody,
     );
@@ -65,14 +65,14 @@ The examples below show the default connected-app setup (`appChat` configured wi
         SetIdentityParams(
             app_owner_id,
             app_owner_key_version,
-            client_app_id=client_app_id,  # The connected app's client ID. Turns on connected-app mode for this session and infers the business sender, so the business never shares its keys or PIN.
+            client_app_id=client_app_id,  # The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
         )
     )
 
     payload = app_chat.encrypt_message(
-        EncryptMessageParams(f"{customer_id}:{business_id}", "Hello!")
+        EncryptMessageParams(f"{peer_id}:{connected_user_id}", "Hello!")
     )
-    x_api_as_business.post(
+    x_api_as_user.post(
         f"/2/chat/conversations/{payload.rest_conversation_id}/messages",
         dict(payload.request_body),
     )
@@ -90,11 +90,11 @@ The examples below show the default connected-app setup (`appChat` configured wi
     _ = appChat.SetIdentity(chatxdk.SetIdentityParams{
         UserID:            appOwnerID,
         SigningKeyVersion: appOwnerKeyVersion,
-        ClientAppID:       clientAppID, // The connected app's client ID. Turns on connected-app mode for this session and infers the business sender, so the business never shares its keys or PIN.
+        ClientAppID:       clientAppID, // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
     })
 
     payload, err := appChat.EncryptMessage(chatxdk.EncryptMessageParams{
-        ConversationID: customerID + ":" + businessID,
+        ConversationID: peerID + ":" + connectedUserID,
         Text:           "Hello!",
     })
     if err != nil {
@@ -103,7 +103,7 @@ The examples below show the default connected-app setup (`appChat` configured wi
     // payload.RequestBody is json.RawMessage; send directly as the POST body.
     url := "https://api.x.com/2/chat/conversations/" + payload.RestConversationID + "/messages"
     req, _ := http.NewRequest(http.MethodPost, url, bytes.NewReader(payload.RequestBody))
-    req.Header.Set("Authorization", "Bearer "+businessAccessToken)
+    req.Header.Set("Authorization", "Bearer "+userAccessToken)
     req.Header.Set("Content-Type", "application/json")
     resp, err := httpClient.Do(req)
     ```
@@ -120,18 +120,18 @@ The examples below show the default connected-app setup (`appChat` configured wi
     )?;
     app_chat.set_identity(
         &SetIdentityParams::new(app_owner_id, app_owner_key_version)
-            .with_client_app_id(client_app_id), // The connected app's client ID. Turns on connected-app mode for this session and infers the business sender, so the business never shares its keys or PIN.
+            .with_client_app_id(client_app_id), // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
     )?;
 
     let payload = app_chat.encrypt_message(&EncryptMessageParams::new(
-        format!("{customer_id}:{business_id}"),
+        format!("{peer_id}:{connected_user_id}"),
         "Hello!",
     ))?;
     http.post(format!(
         "https://api.x.com/2/chat/conversations/{}/messages",
         payload.rest_conversation_id
     ))
-    .header("Authorization", &business_auth)
+    .header("Authorization", &user_auth)
     .json(&payload.request_body)
     .send()?;
     ```
@@ -146,14 +146,14 @@ The examples below show the default connected-app setup (`appChat` configured wi
     });
     appChat.SetIdentity(new SetIdentityParams(appOwnerId, appOwnerKeyVersion)
     {
-        ClientAppId = clientAppId, // The connected app's client ID. Turns on connected-app mode for this session and infers the business sender, so the business never shares its keys or PIN.
+        ClientAppId = clientAppId, // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
     });
 
     var payload = await appChat.EncryptMessageAsync(
-        new EncryptMessageParams($"{customerId}:{businessId}", "Hello!"));
+        new EncryptMessageParams($"{peerId}:{connectedUserId}", "Hello!"));
     var json = payload.RequestBody.GetRawText();
     using var content = new StringContent(json, Encoding.UTF8, "application/json");
-    using var resp = await httpAsBusiness.PostAsync(
+    using var resp = await httpAsUser.PostAsync(
         $"https://api.x.com/2/chat/conversations/{Uri.EscapeDataString(payload.RestConversationId)}/messages",
         content);
     resp.EnsureSuccessStatusCode();
@@ -165,15 +165,15 @@ The examples below show the default connected-app setup (`appChat` configured wi
         appChat.setResolvePublicKeys(resolvePublicKeys);
         appChat.importKeys(new ImportKeysParams(appOwnerKeyBytes, appOwnerKeyVersion));
         SetIdentityParams identity = new SetIdentityParams(appOwnerId, appOwnerKeyVersion);
-        identity.clientAppId = clientAppId; // The connected app's client ID. Turns on connected-app mode for this session and infers the business sender, so the business never shares its keys or PIN.
+        identity.clientAppId = clientAppId; // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
         appChat.setIdentity(identity);
 
         SendPayload payload = appChat.encryptMessage(
-            new EncryptMessageParams(customerId + ":" + businessId, "Hello!"));
+            new EncryptMessageParams(peerId + ":" + connectedUserId, "Hello!"));
         String json = mapper.writeValueAsString(payload.requestBody);
         HttpRequest req = HttpRequest.newBuilder()
             .uri(URI.create("https://api.x.com/2/chat/conversations/" + payload.restConversationId + "/messages"))
-            .header("Authorization", "Bearer " + businessAccessToken)
+            .header("Authorization", "Bearer " + userAccessToken)
             .header("Content-Type", "application/json")
             .POST(HttpRequest.BodyPublishers.ofString(json))
             .build();
@@ -195,17 +195,17 @@ The examples below show the default connected-app setup (`appChat` configured wi
         ChatXdk::SetIdentityParams.new(
           user_id: app_owner_id,
           signing_key_version: app_owner_key_version,
-          client_app_id: client_app_id # The connected app's client ID. Turns on connected-app mode for this session and infers the business sender, so the business never shares its keys or PIN.
+          client_app_id: client_app_id # The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
         )
       )
 
       payload = app_chat.encrypt_message(
         ChatXdk::EncryptMessageParams.new(
-          conversation_id: "#{customer_id}:#{business_id}",
+          conversation_id: "#{peer_id}:#{connected_user_id}",
           text: "Hello!"
         )
       )
-      x_api_as_business.post(
+      x_api_as_user.post(
         "/2/chat/conversations/#{payload.rest_conversation_id}/messages",
         payload.request_body
       )

@@ -11,12 +11,12 @@ Before encrypting or decrypting messages, you create a `Chat` instance, load pri
 
 ## Choose a key model
 
-Connected-app mode (added in Chat XDK **v0.8.0**) is the default path for apps acting on behalf of a business or user.
+Connected-app mode (added in Chat XDK **v0.8.0**) is the default path for apps acting on behalf of a user.
 
 | Scenario | Recommended model | Tradeoff |
 |:---------|:------------------|:---------|
-| **App acting for a business or user (default)** | [Connected app](/xchat/chat-xdk/connected-apps): load the app owner's keys and pass `clientAppId` to `setIdentity` | You never ask the business or user for a PIN or private key, and revoking OAuth stops access cleanly. Supports non-self 1:1 conversations only. |
-| **Account or bot you own directly (alternative)** | Exported key blob (`exportKeys` and `importKeys`) stored in your own secret manager or HSM, with no `clientAppId` | Required for a business's own self-hosted server, a project-owned bot, or actions outside connected-app 1:1 scope (groups, key-change prepares, message deletes, and settings). You protect and rotate the stored blob yourself. |
+| **App acting for a user (default)** | [Connected app](/xchat/chat-xdk/connected-apps): load the app owner's keys and pass `clientAppId` to `setIdentity` | You never ask the user for a PIN or private key, and revoking OAuth stops access cleanly. Supports non-self 1:1 conversations only. |
+| **Account or bot you own directly (alternative)** | Exported key blob (`exportKeys` and `importKeys`) stored in your own secret manager or HSM, with no `clientAppId` | Required for a self-hosted server for your own account, a project-owned bot, or actions outside connected-app 1:1 scope (groups, key-change prepares, message deletes, and settings). You protect and rotate the stored blob yourself. |
 | **User-facing web or native chat UI (alternative)** | Secure key backup (`setup` and `unlock`) on the user's device, with no `clientAppId` | Private keys stay on the user's device and never touch your server. The user unlocks with their PIN after a reload or on a new device. |
 
 For full security guidance on keys and PINs, see [Handling private keys](/xchat/handling-private-keys).
@@ -27,9 +27,9 @@ For full security guidance on keys and PINs, see [Handling private keys](/xchat/
 
 For a connected app, load only the **app owner's** private keys from your secret manager and call `setIdentity` with three fields:
 
-- **`userId`**: the numeric X user ID of the account that owns your Developer App (not the business's user ID).
+- **`userId`**: the numeric X user ID of the account that owns your Developer App (not the connected user's ID).
 - **`signingKeyVersion`**: the `public_key_version` string returned by `GET /2/users/{id}/public_keys` (or `POST /2/users/{id}/public_keys`) for the app owner's registered keys.
-- **`clientAppId`**: your X Developer App's numeric application ID from the X Developer Portal. When a business authorizes your app via OAuth with DM access, X publishes this same ID under `connected_apps[].client_app_id` on the business's `GET /2/users/{id}/public_keys` record.
+- **`clientAppId`**: your X Developer App's numeric application ID from the X Developer Portal. When a user authorizes your app via OAuth with DM access, X publishes this same ID under `connected_apps[].client_app_id` on that user's `GET /2/users/{id}/public_keys` record.
 
 Passing `clientAppId` turns on connected-app mode for the **entire `Chat` session**. On every 1:1 send and read receipt, the SDK inspects both participants' public-key records, infers which participant authorized `clientAppId`, and signs on their behalf.
 
@@ -48,7 +48,7 @@ Passing `signingKeyVersion` on `importKeys` or `setIdentity` also tells the SDK 
     appChat.setIdentity({
       userId: appOwnerId,
       signingKeyVersion: appOwnerKeyVersion,
-      clientAppId, // The connected app's client ID. Turns on connected-app mode for this session and infers the business sender, so the business never shares its keys or PIN.
+      clientAppId, // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
     });
     // Zero your own copy of the key bytes once imported.
     appOwnerKeyBytes.fill(0);
@@ -67,7 +67,7 @@ Passing `signingKeyVersion` on `importKeys` or `setIdentity` also tells the SDK 
         SetIdentityParams(
             app_owner_id,
             app_owner_key_version,
-            client_app_id=client_app_id,  # The connected app's client ID. Turns on connected-app mode for this session and infers the business sender, so the business never shares its keys or PIN.
+            client_app_id=client_app_id,  # The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
         )
     )
     ```
@@ -87,7 +87,7 @@ Passing `signingKeyVersion` on `importKeys` or `setIdentity` also tells the SDK 
     if err := appChat.SetIdentity(chatxdk.SetIdentityParams{
         UserID:            appOwnerID,
         SigningKeyVersion: appOwnerKeyVersion,
-        ClientAppID:       clientAppID, // The connected app's client ID. Turns on connected-app mode for this session and infers the business sender, so the business never shares its keys or PIN.
+        ClientAppID:       clientAppID, // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
     }); err != nil {
         log.Fatal(err)
     }
@@ -105,7 +105,7 @@ Passing `signingKeyVersion` on `importKeys` or `setIdentity` also tells the SDK 
     )?;
     app_chat.set_identity(
         &SetIdentityParams::new(app_owner_id, app_owner_key_version)
-            .with_client_app_id(client_app_id), // The connected app's client ID. Turns on connected-app mode for this session and infers the business sender, so the business never shares its keys or PIN.
+            .with_client_app_id(client_app_id), // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
     )?;
     ```
   </Tab>
@@ -121,7 +121,7 @@ Passing `signingKeyVersion` on `importKeys` or `setIdentity` also tells the SDK 
     });
     appChat.SetIdentity(new SetIdentityParams(appOwnerId, appOwnerKeyVersion)
     {
-        ClientAppId = clientAppId, // The connected app's client ID. Turns on connected-app mode for this session and infers the business sender, so the business never shares its keys or PIN.
+        ClientAppId = clientAppId, // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
     });
     ```
   </Tab>
@@ -135,7 +135,7 @@ Passing `signingKeyVersion` on `importKeys` or `setIdentity` also tells the SDK 
         appChat.setResolvePublicKeys(resolvePublicKeys);
         appChat.importKeys(new ImportKeysParams(appOwnerKeyBytes, appOwnerKeyVersion));
         SetIdentityParams identity = new SetIdentityParams(appOwnerId, appOwnerKeyVersion);
-        identity.clientAppId = clientAppId; // The connected app's client ID. Turns on connected-app mode for this session and infers the business sender, so the business never shares its keys or PIN.
+        identity.clientAppId = clientAppId; // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
         appChat.setIdentity(identity);
     }
     ```
@@ -156,7 +156,7 @@ Passing `signingKeyVersion` on `importKeys` or `setIdentity` also tells the SDK 
         ChatXdk::SetIdentityParams.new(
           user_id: app_owner_id,
           signing_key_version: app_owner_key_version,
-          client_app_id: client_app_id # The connected app's client ID. Turns on connected-app mode for this session and infers the business sender, so the business never shares its keys or PIN.
+          client_app_id: client_app_id # The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
         )
       )
     end
@@ -172,7 +172,7 @@ Because connected-app mode applies to the whole `Chat` session, create a separat
 
 Choose this path only when you directly own and operate the account itself:
 
-- A business running its own self-hosted infrastructure that needs direct key control or operations outside connected-app 1:1 scope (groups, key-change prepares, message deletes, or conversation settings).
+- A user running their own self-hosted infrastructure that needs direct key control or operations outside connected-app 1:1 scope (groups, key-change prepares, message deletes, or conversation settings).
 - A dedicated project-owned bot account created with `/2/bots`.
 - A user-facing browser or native chat UI where the signed-in user unlocks their own keys locally on their device.
 
@@ -337,7 +337,7 @@ If your app owner account (or a new bot or self-hosted account) has no registere
     appChat.setIdentity({
       userId: appOwnerId,
       signingKeyVersion: appOwnerKeyVersion,
-      clientAppId, // The connected app's client ID. Turns on connected-app mode for this session and infers the business sender, so the business never shares its keys or PIN.
+      clientAppId, // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
     });
     ```
   </Tab>
@@ -357,7 +357,7 @@ If your app owner account (or a new bot or self-hosted account) has no registere
         SetIdentityParams(
             app_owner_id,
             app_owner_key_version,
-            client_app_id=client_app_id,  # The connected app's client ID. Turns on connected-app mode for this session and infers the business sender, so the business never shares its keys or PIN.
+            client_app_id=client_app_id,  # The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
         )
     )
     ```
@@ -444,7 +444,7 @@ Use these helpers to inspect the loaded keypair or confirm which server record m
 
 ## Multi-user servers and cleanup
 
-With **connected apps**, one dedicated `appChat` instance (loaded with the app owner's keys and `clientAppId`) handles 1:1 conversations across every business that authorized that app, because every conversation key is wrapped to the app owner's identity and the SDK tracks conversation keys per conversation ID.
+With **connected apps**, one dedicated `appChat` instance (loaded with the app owner's keys and `clientAppId`) handles 1:1 conversations across every user who authorized that app, because every conversation key is wrapped to the app owner's identity and the SDK tracks conversation keys per conversation ID.
 
 If your server holds direct keys for multiple accounts without `clientAppId`, keep **one `Chat` instance per account** for the life of the session. Never create one `Chat` per conversation. Share one `resolvePublicKeys` function backed by a process-wide TTL cache across all `Chat` instances so lookups for the same user cost one API call. See [Public keys](/xchat/chat-xdk/public-keys#share-a-public-key-cache-across-users).
 

@@ -23,7 +23,7 @@ Existing conversations are upgraded on X's side — you do **not** need to migra
     Full v2, v1.1, Account Activity, X Activity, and new X Chat endpoint mappings.
   </Card>
   <Card title="Key management and connected apps" icon="shield-halved" href="#4-key-management-and-connected-apps">
-    Connected apps as the default for acting on behalf of businesses, self-hosted key storage, and key lifecycle rules.
+    Connected apps as the default for acting on behalf of users, self-hosted key storage, and key lifecycle rules.
   </Card>
   <Card title="Troubleshooting & FAQ" icon="wrench" href="#7-troubleshooting-and-faq">
     Error reference, pre-cutover testing (allowlist & OAuth 1.0a), and partner FAQ.
@@ -205,7 +205,7 @@ Every `/2/chat/*` and `/2/users/*/public_keys` route requires **user-context aut
     | **Global cross-conversation DM feed** (`GET /2/dm_events`, v1.1 `events/list.json`) | Use X Activity `chat.received` / `chat.sent` for live ingestion; reconcile gaps with `GET /2/chat/conversations?start_time=...` followed by `GET /2/chat/conversations/{id}/events` only for changed conversations. |
     | **Single-event lookup by ID** (`GET /2/dm_events/{id}`, v1.1 `events/show.json`) | Persist events keyed by sequence `id` / `message_id` and `conversation_id` as they arrive, or page the conversation. |
     | **Custom profiles** (`custom_profiles/*`) | No equivalent. |
-    | **Server-side plaintext processing without keys** | Keyword search, moderation, analytics, archiving, and LLM processing work on servers using [connected apps](/xchat/chat-xdk/connected-apps) for 1:1 conversations or where the business holds its own keys on its own infrastructure (see [Key management and connected apps](#4-key-management-and-connected-apps)). |
+    | **Server-side plaintext processing without keys** | Keyword search, moderation, analytics, archiving, and LLM processing work on servers using [connected apps](/xchat/chat-xdk/connected-apps) for 1:1 conversations or where the account owner holds their own keys on their own infrastructure (see [Key management and connected apps](#4-key-management-and-connected-apps)). |
     | **Messaging accounts without X Chat keys** | Recipients without X Chat keys cannot receive encrypted messages (and nothing falls back to unencrypted). |
   </Tab>
 </Tabs>
@@ -216,7 +216,7 @@ Every `/2/chat/*` and `/2/users/*/public_keys` route requires **user-context aut
 
 OAuth access and encryption keys are separate control planes. An OAuth token authorizes API calls, while private keys decrypt and sign message contents. See [Handling private keys](/xchat/handling-private-keys) for full security rules.
 
-If your app acts on behalf of businesses or users, use **[connected apps](/xchat/chat-xdk/connected-apps)** as the default path. Connected apps let your platform decrypt and send 1:1 messages for a business using only the app owner's own keys and the business's OAuth token. Never ask businesses or users to enter their X Chat PIN into your servers or hand over their private keys.
+If your app acts on behalf of users, use **[connected apps](/xchat/chat-xdk/connected-apps)** as the default path. Connected apps let your platform decrypt and send 1:1 messages for a user using only the app owner's own keys and the user's OAuth token. Never ask users to enter their X Chat PIN into your servers or hand over their private keys.
 
 <Warning>
 **Never register new keys (`POST /2/users/{id}/public_keys`) silently on an account that already uses X Chat.** Each X account has one active identity key. Registering a new keypair replaces the account's previous identity and makes messages encrypted under the old keys unreadable.
@@ -229,12 +229,12 @@ If your app acts on behalf of businesses or users, use **[connected apps](/xchat
         Register X Chat keys for the app owner's account, export the blob into your secret manager, and load it into a dedicated `Chat` instance with `setIdentity({ userId: appOwnerId, signingKeyVersion, clientAppId })`.
       </Step>
 
-      <Step title="Have the business authorize via OAuth">
-        When the business authorizes your app with DM scopes, X automatically adds your app to `connected_apps` in `GET /2/users/{id}/public_keys` for that business. No business PIN or private key is ever collected.
+      <Step title="Have the user authorize via OAuth">
+        When the user authorizes your app with DM scopes, X automatically adds your app to `connected_apps` in `GET /2/users/{id}/public_keys` for that user. No user PIN or private key is ever collected.
       </Step>
 
       <Step title="Read and send 1:1 messages">
-        Pass `GET /2/users/{id}/public_keys` records through `resolvePublicKeys` or `addPublicKeys`, decrypt 1:1 events with `appChat`, and post `requestBody` from `encryptMessageAsync` using the business's OAuth token. See [Connected apps](/xchat/chat-xdk/connected-apps).
+        Pass `GET /2/users/{id}/public_keys` records through `resolvePublicKeys` or `addPublicKeys`, decrypt 1:1 events with `appChat`, and post `requestBody` from `encryptMessageAsync` using the user's OAuth token. See [Connected apps](/xchat/chat-xdk/connected-apps).
       </Step>
     </Steps>
   </Tab>
@@ -242,16 +242,16 @@ If your app acts on behalf of businesses or users, use **[connected apps](/xchat
   <Tab title="Architecture by app type">
     | Integration type | Recommended pattern | Never |
     |:-----------------|:--------------------|:------|
-    | **Platform acting for a business or user** | [Connected app](/xchat/chat-xdk/connected-apps) (`clientAppId` on `setIdentity`) using the app owner's keys and the business's OAuth token | Ask the business or user for their PIN or private keys |
-    | **Business running its own self-hosted integration** | The business holds its own `exportKeys` blob in its own KMS, HSM, or secret manager and loads it with `importKeys` | Share that key blob with third parties, commit it to git, or log it |
+    | **Platform acting for a user** | [Connected app](/xchat/chat-xdk/connected-apps) (`clientAppId` on `setIdentity`) using the app owner's keys and the user's OAuth token | Ask the user for their PIN or private keys |
+    | **Account owner running a self-hosted integration** | Hold the account's own `exportKeys` blob in your own KMS, HSM, or secret manager and load it with `importKeys` | Share that key blob with third parties, commit it to git, or log it |
     | **Dedicated bot account you own** | Generate and register keys once, store the `exportKeys` blob in a secret manager or HSM, and load with `importKeys` | Commit blobs to git, log them, or register new keys per session |
     | **User-facing web app or chat console** | Run `@xdevplatform/chat-xdk` (WASM) in the browser so the user enters their PIN on device and keys stay in browser memory | Send the PIN or private keys to your servers, or store raw key blobs in `localStorage` |
     | **Native mobile or desktop app** | Chat XDK on device with Juicebox secure key backup or an OS keystore | Sync unencrypted key blobs to cloud servers |
     | **Ciphertext-only relay or archive** | Hold no private keys and forward encrypted events (including conversation key-change events) | Decrypt on the server when the client can decrypt locally |
   </Tab>
 
-  <Tab title="Self-hosted business keys (supported alternative)">
-    If a business runs its own infrastructure or needs capabilities outside connected-app 1:1 scope (such as groups or message deletes), the business can hold its own keys on its own servers:
+  <Tab title="Self-hosted account keys (supported alternative)">
+    If an account owner runs their own infrastructure or needs capabilities outside connected-app 1:1 scope (such as groups or message deletes), they can hold their own keys on their own servers:
 
     <Steps>
       <Step title="Check whether the account already has keys">
@@ -262,8 +262,8 @@ If your app acts on behalf of businesses or users, use **[connected apps](/xchat
         Request `GET /2/users/{id}?user.fields=receives_your_chat` with the sending account's token: `encrypted` means you can start an encrypted chat, `unencrypted` means the pair cannot be encrypted yet, and `none` means you cannot message them.
       </Step>
 
-      <Step title="Store keys in the business's own secret store">
-        Use a server binding (`@xdevplatform/chat-xdk-server`, Python, Ruby, Go, .NET, JVM, or Rust) on the business's own infrastructure, store the `exportKeys()` blob in KMS, HSM, or a secret manager (one secret per account keyed by `user_id` and `public_key_version`), and discard any PIN immediately after a one-time unlock. Never auto-retry a wrong PIN because secure key backup enforces a small, non-renewable wrong-guess budget (`juicebox_config.max_guess_count`) and an edge rate limit of about 30 unlocks per minute per IP.
+      <Step title="Store keys in your own secret store">
+        Use a server binding (`@xdevplatform/chat-xdk-server`, Python, Ruby, Go, .NET, JVM, or Rust) on your own infrastructure, store the `exportKeys()` blob in KMS, HSM, or a secret manager (one secret per account keyed by `user_id` and `public_key_version`), and discard any PIN immediately after a one-time unlock. Never auto-retry a wrong PIN because secure key backup enforces a small, non-renewable wrong-guess budget (`juicebox_config.max_guess_count`) and an edge rate limit of about 30 unlocks per minute per IP.
       </Step>
     </Steps>
   </Tab>
@@ -271,7 +271,7 @@ If your app acts on behalf of businesses or users, use **[connected apps](/xchat
   <Tab title="Key lifecycle events">
     | Event | What happens | Required action |
     |:------|:-------------|:----------------|
-    | **Business revokes OAuth (connected app)** | API tokens stop working and X removes your app from `connected_apps`. Your app never held the business's private keys. | Clean up stored OAuth tokens and session state for that business. |
+    | **User revokes OAuth (connected app)** | API tokens stop working and X removes your app from `connected_apps`. Your app never held the user's private keys. | Clean up stored OAuth tokens and session state for that user. |
     | **Account owner changes their PIN** | An exported key blob on self-hosted infrastructure keeps working because it does not depend on the PIN. | No action needed. |
     | **Account owner runs Reset Chat** | A new `public_key_version` is minted and any saved key blob for that account stops matching. | Watch for `public_key_version` changes, stop sending with the old blob, and load the new keys. |
     | **Owner resets a forgotten PIN or exhausts the guess budget** | Messages encrypted under the old keys become unreadable and `public_key_version` rotates. | Never auto-retry PINs. Re-initialize with the new keys. |
@@ -309,7 +309,7 @@ If your app acts on behalf of businesses or users, use **[connected apps](/xchat
     </Steps>
 
     <Note>
-    **Move all services for a brand account together:** While any service still holds an active legacy DM connection for an account through an allowlisted app, new 1:1 chats stay unencrypted and key setup can fail with `403`. Stop all legacy DM calls and subscriptions for that account together when switching.
+    **Move all services for an account together:** While any service still holds an active legacy DM connection for an account through an allowlisted app, new 1:1 chats stay unencrypted and key setup can fail with `403`. Stop all legacy DM calls and subscriptions for that account together when switching.
     </Note>
   </Tab>
 
@@ -370,7 +370,7 @@ If your app acts on behalf of businesses or users, use **[connected apps](/xchat
 - [ ] OAuth 2.0 apps request `tweet.read users.read dm.read dm.write media.write offline.access` and verify media download succeeds (`media.write`). OAuth 1.0a apps have **"Read, Write and Direct Messages"** and a plan to move to OAuth 2.0 before January 31, 2027.
 
 **Key management and security**
-- [ ] Key architecture chosen per [Handling private keys](/xchat/handling-private-keys): apps acting for businesses or users use [connected apps](/xchat/chat-xdk/connected-apps) instead of collecting PINs or private keys.
+- [ ] Key architecture chosen per [Handling private keys](/xchat/handling-private-keys): apps acting for users use [connected apps](/xchat/chat-xdk/connected-apps) instead of collecting PINs or private keys.
 - [ ] No code path silently registers new keys on an account that already has keys.
 - [ ] Zero PINs or private keys in databases, env vars, logs, or APM. Any Juicebox `unlock()` call fails closed after one wrong attempt with no auto-retry, and self-hosted accounts monitor `public_key_version` changes.
 

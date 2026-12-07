@@ -1,20 +1,20 @@
 ---
 title: "Best practices for handling X Chat private keys and PINs"
 sidebarTitle: Handling private keys
-description: "Use connected apps by default when acting for users or businesses so you never ask for private keys or PINs, and protect keys when you operate your own account."
+description: "Use connected apps by default when acting for users so you never ask for private keys or PINs, and protect keys when you operate your own account."
 keywords: ["X Chat private keys", "PIN security", "connected apps", "key management", "secure key backup", "Juicebox", "key storage", "OAuth vs PIN", "chat security"]
 ---
 
 X Chat identity and signing private keys are the root credentials of an encrypted messaging identity. Anyone who holds those keys can decrypt conversation keys wrapped to that identity and sign messages as that account. The encryption PIN has the same sensitivity because it recovers those keys from secure key backup.
 
-If your app acts on behalf of a business or user, use the [connected-apps path](/xchat/chat-xdk/connected-apps) as the default. Connected apps let your platform read and send 1:1 messages for a business using the app owner's own keys and the business's OAuth token. The business never shares its private keys or PIN with you.
+If your app acts on behalf of a user, use the [connected-apps path](/xchat/chat-xdk/connected-apps) as the default. Connected apps let your platform read and send 1:1 messages for a user using the app owner's own keys and the user's OAuth token. The user never shares their private keys or PIN with you.
 
 ---
 
-## Never ask users or businesses for their private keys or PINs
+## Never ask users for their private keys or PINs
 
 <Warning>
-Do not ask users or businesses to enter their X Chat PIN into your server or export their private keys to your infrastructure.
+Do not ask users to enter their X Chat PIN into your server or export their private keys to your infrastructure.
 
 Private keys and PINs unlock root identity credentials:
 
@@ -22,7 +22,7 @@ Private keys and PINs unlock root identity credentials:
 - Anyone who obtains them can continue signing messages as that identity.
 - Revoking OAuth stops API tokens, but it does not invalidate private keys someone already shared.
 
-Use [connected apps](/xchat/chat-xdk/connected-apps) when your app acts for a business or user. For direct user-facing chat clients, run [Chat XDK WASM in the browser](/xchat/building-ui-apps-with-wasm) or a native client so the user's PIN and private keys stay on the user's device.
+Use [connected apps](/xchat/chat-xdk/connected-apps) when your app acts for a user. For direct user-facing chat clients, run [Chat XDK WASM in the browser](/xchat/building-ui-apps-with-wasm) or a native client so the user's PIN and private keys stay on the user's device.
 </Warning>
 
 ---
@@ -31,8 +31,8 @@ Use [connected apps](/xchat/chat-xdk/connected-apps) when your app acts for a bu
 
 | App type | Recommended key path | Do not |
 |:---------|:---------------------|:-------|
-| **Third-party app or platform acting for a business or user** | [Connected app](/xchat/chat-xdk/connected-apps) (`clientAppId` on `setIdentity`) using the app owner's keys and the business's OAuth token | Ask the business or user for their PIN or private keys |
-| **Business running its own self-hosted integration** | The business holds its own `exportKeys` blob in its own secret manager or HSM and loads it with `importKeys` | Share that key blob with third-party platforms, commit it to git, or log it |
+| **Third-party app or platform acting for a user** | [Connected app](/xchat/chat-xdk/connected-apps) (`clientAppId` on `setIdentity`) using the app owner's keys and the user's OAuth token | Ask the user for their PIN or private keys |
+| **Account owner running a self-hosted integration** | Hold the account's own `exportKeys` blob in your own secret manager or HSM and load it with `importKeys` | Share that key blob with third-party platforms, commit it to git, or log it |
 | **Dedicated bot account owned by your project** | Generate and register the bot's keys once, store its `exportKeys` blob in your secret manager or HSM, and load it with `importKeys` | Register new keys on every startup, commit blobs to git, or log them |
 | **User-facing web chat UI** | Browser [WASM Chat XDK](/xchat/building-ui-apps-with-wasm) (`@xdevplatform/chat-xdk`) with on-device `setup` and `unlock` | Send the PIN or private keys to your servers, or store raw key blobs in `localStorage` |
 | **Native mobile or desktop chat client** | Chat XDK on device with secure key backup or an OS keystore | Sync unencrypted key blobs to cloud servers |
@@ -40,27 +40,27 @@ Use [connected apps](/xchat/chat-xdk/connected-apps) when your app acts for a bu
 
 ---
 
-## Connected apps as the default for acting on behalf of others
+## Connected apps as the default for acting on behalf of users
 
-When a business authorizes your connected app through OAuth with DM scopes, X automatically includes your app in the business's `GET /2/users/{id}/public_keys` record.
+When a user authorizes your connected app through OAuth with DM scopes, X automatically includes your app in the user's `GET /2/users/{id}/public_keys` record.
 
 1. Your server loads only the **app owner's** private keys from your own secret manager.
 2. Your server configures a dedicated `Chat` session with `setIdentity({ userId: appOwnerId, signingKeyVersion, clientAppId })`.
-3. Any 1:1 conversation with the business wraps a copy of the conversation key to your connected app automatically.
-4. Your server decrypts and sends 1:1 messages on behalf of the business using the business's OAuth token.
-5. If the business revokes OAuth access, X removes your app from `connected_apps` and stops your API tokens cleanly without requiring the business to reset its chat identity.
+3. Any 1:1 conversation with the user wraps a copy of the conversation key to your connected app automatically.
+4. Your server decrypts and sends 1:1 messages on behalf of the user using the user's OAuth token.
+5. If the user revokes OAuth access, X removes your app from `connected_apps` and stops your API tokens cleanly without requiring the user to reset their chat identity.
 
 For the complete integration guide, see [Connected apps](/xchat/chat-xdk/connected-apps).
 
 ---
 
-## Supported alternative: the business holds its own keys
+## Supported alternative: holding your own keys
 
-A business that runs its own infrastructure (or needs capabilities outside connected-app 1:1 scope, such as groups or message deletes) can hold its own account's private keys on its own servers.
+An account owner running their own infrastructure (or needing capabilities outside connected-app 1:1 scope, such as groups or message deletes) can hold their own account's private keys on their own servers.
 
-- Run the Chat XDK inside the business's own environment using a server binding (`@xdevplatform/chat-xdk-server`, Python, Go, Rust, C#, Java, or Ruby).
+- Run the Chat XDK inside your own environment using a server binding (`@xdevplatform/chat-xdk-server`, Python, Go, Rust, C#, Java, or Ruby).
 - Store one key blob per account (keyed by `user_id` and `public_key_version`) in a managed KMS, HSM, or secret manager with least-privilege access and audited reads.
-- If the business unlocks an existing account from secure key backup to export its blob onto its own server, unlock once, store the blob, and discard the PIN immediately.
+- If you unlock an existing account from secure key backup to export its blob onto your own server, unlock once, store the blob, and discard the PIN immediately.
 - Never replace existing keys on an account that already uses X Chat in the official X app unless the account owner explicitly intends to reset their identity, because registering new keys makes messages encrypted under the old keys unreadable.
 
 ### Key lifecycle events when holding your own keys
@@ -93,17 +93,17 @@ A business that runs its own infrastructure (or needs capabilities outside conne
 
 ### Do
 
-- Use [connected apps](/xchat/chat-xdk/connected-apps) whenever your app acts for another user or business.
+- Use [connected apps](/xchat/chat-xdk/connected-apps) whenever your app acts for another user.
 - Collect a PIN only in trusted on-device UI that passes it directly to local Chat XDK `unlock` or `setup` for the signed-in user's own account.
 - Keep keys in memory only while needed, reuse one unlocked `Chat` instance per session, and call `lock()` or `free()` on logout.
 - Pass byte buffers (`Uint8Array`, `bytearray`, or `byte[]`) for PINs and exported keys and overwrite them with zeros immediately after use.
-- Store app-owner, bot, and self-hosted business key blobs in a managed secret manager or HSM with restricted IAM and audited access.
+- Store app-owner, bot, and self-hosted account key blobs in a managed secret manager or HSM with restricted IAM and audited access.
 - Scrub PINs, private keys, key blobs, unwrapped conversation keys, and full backup responses from logs and telemetry.
 - Harden browser apps against XSS with CSP and dependency hygiene because scripts running in the page can reach in-memory keys.
 
 ### Do not
 
-- Do not ask end users or businesses to send their X Chat PIN or private keys to a third-party server.
+- Do not ask users to send their X Chat PIN or private keys to a third-party server.
 - Do not email, screenshot, log, or put PINs or key blobs in query strings, error trackers, or source control.
 - Do not store raw `exportKeys` blobs in `localStorage` or unencrypted IndexedDB in production browser apps.
 - Do not register a new keypair (`POST /2/users/{id}/public_keys`) on an account that already uses X Chat in the official X app because it replaces the account's identity.
@@ -155,14 +155,14 @@ flowchart LR
 - **OAuth** authorizes API requests (listing conversations, fetching events, posting ciphertext, and authorizing a connected app).
 - **Private keys** authorize cryptographic access to message content and signatures.
 
-With [connected apps](/xchat/chat-xdk/connected-apps), OAuth revocation removes your app from the business's `connected_apps` list so access stops cleanly. When an account holds its own keys directly, revoking OAuth does not invalidate previously exported keys.
+With [connected apps](/xchat/chat-xdk/connected-apps), OAuth revocation removes your app from the user's `connected_apps` list so access stops cleanly. When an account holds its own keys directly, revoking OAuth does not invalidate previously exported keys.
 
 ---
 
 ## Operational checklist
 
-- [ ] Apps acting for businesses or users use [connected apps](/xchat/chat-xdk/connected-apps) instead of collecting PINs or private keys.
-- [ ] App-owner, bot, and self-hosted business key blobs live in a managed secret manager or HSM, never in git, environment dumps, or logs.
+- [ ] Apps acting for users use [connected apps](/xchat/chat-xdk/connected-apps) instead of collecting PINs or private keys.
+- [ ] App-owner, bot, and self-hosted account key blobs live in a managed secret manager or HSM, never in git, environment dumps, or logs.
 - [ ] Browser UIs run `@xdevplatform/chat-xdk` on device and never send PINs or private keys to a server.
 - [ ] Unlocked `Chat` instances are scoped to one account and cleared with `lock()` or `free()` on logout.
 - [ ] Logs and APM scrub all key material, PINs, and plaintext.
@@ -172,7 +172,7 @@ With [connected apps](/xchat/chat-xdk/connected-apps), OAuth revocation removes 
 
 ## Related reading
 
-- [Connected apps](/xchat/chat-xdk/connected-apps): act for a business in 1:1 chats without sharing private keys
+- [Connected apps](/xchat/chat-xdk/connected-apps): act for a user in 1:1 chats without sharing private keys
 - [Chat XDK setup and identity](/xchat/chat-xdk/setup-and-identity): configure keys, `setIdentity`, and multi-user sessions
 - [Building UI apps with WASM](/xchat/building-ui-apps-with-wasm): on-device browser chat architecture
 - [Cryptography primer](/xchat/cryptography-primer): identity keys, conversation keys, and secure key backup

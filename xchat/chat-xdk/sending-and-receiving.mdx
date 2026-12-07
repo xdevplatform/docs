@@ -48,11 +48,11 @@ Always pass both `meta.conversation_key_events` and `data[].encoded_event` from 
     appChat.setIdentity({
       userId: appOwnerId,
       signingKeyVersion: appOwnerKeyVersion,
-      clientAppId, // The connected app's client ID. Turns on connected-app mode for this session and infers the business sender, so the business never shares its keys or PIN.
+      clientAppId, // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
     });
 
-    // Batch load from GET /2/chat/conversations/{customerId}-{businessId}/events
-    // using the business's OAuth token.
+    // Batch load from GET /2/chat/conversations/{peerId}-{connectedUserId}/events
+    // using the connected user's OAuth token.
     const rawEvents = [
       ...(page.meta?.conversation_key_events ?? []),
       ...(page.data ?? []).map((item) => item.encoded_event),
@@ -91,7 +91,7 @@ Always pass both `meta.conversation_key_events` and `data[].encoded_event` from 
         SetIdentityParams(
             app_owner_id,
             app_owner_key_version,
-            client_app_id=client_app_id,  # The connected app's client ID. Turns on connected-app mode for this session and infers the business sender, so the business never shares its keys or PIN.
+            client_app_id=client_app_id,  # The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
         )
     )
 
@@ -122,7 +122,7 @@ Always pass both `meta.conversation_key_events` and `data[].encoded_event` from 
     _ = appChat.SetIdentity(chatxdk.SetIdentityParams{
         UserID:            appOwnerID,
         SigningKeyVersion: appOwnerKeyVersion,
-        ClientAppID:       clientAppID, // The connected app's client ID. Turns on connected-app mode for this session and infers the business sender, so the business never shares its keys or PIN.
+        ClientAppID:       clientAppID, // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
     })
 
     batch, err := appChat.DecryptEvents(chatxdk.DecryptEventsParams{Events: rawEvents})
@@ -153,7 +153,7 @@ Always pass both `meta.conversation_key_events` and `data[].encoded_event` from 
     )?;
     app_chat.set_identity(
         &SetIdentityParams::new(app_owner_id, app_owner_key_version)
-            .with_client_app_id(client_app_id), // The connected app's client ID. Turns on connected-app mode for this session and infers the business sender, so the business never shares its keys or PIN.
+            .with_client_app_id(client_app_id), // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
     )?;
 
     let batch = app_chat.decrypt_events(&DecryptEventsParams::new(raw_events))?;
@@ -176,7 +176,7 @@ Always pass both `meta.conversation_key_events` and `data[].encoded_event` from 
     });
     appChat.SetIdentity(new SetIdentityParams(appOwnerId, appOwnerKeyVersion)
     {
-        ClientAppId = clientAppId, // The connected app's client ID. Turns on connected-app mode for this session and infers the business sender, so the business never shares its keys or PIN.
+        ClientAppId = clientAppId, // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
     });
 
     var batch = await appChat.DecryptEventsAsync(new DecryptEventsParams(rawEvents));
@@ -197,7 +197,7 @@ Always pass both `meta.conversation_key_events` and `data[].encoded_event` from 
         appChat.setResolvePublicKeys(resolvePublicKeys);
         appChat.importKeys(new ImportKeysParams(appOwnerKeyBytes, appOwnerKeyVersion));
         SetIdentityParams identity = new SetIdentityParams(appOwnerId, appOwnerKeyVersion);
-        identity.clientAppId = clientAppId; // The connected app's client ID. Turns on connected-app mode for this session and infers the business sender, so the business never shares its keys or PIN.
+        identity.clientAppId = clientAppId; // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
         appChat.setIdentity(identity);
 
         DecryptEventsResult batch = appChat.decryptEvents(new DecryptEventsParams(rawEvents));
@@ -225,7 +225,7 @@ Always pass both `meta.conversation_key_events` and `data[].encoded_event` from 
         ChatXdk::SetIdentityParams.new(
           user_id: app_owner_id,
           signing_key_version: app_owner_key_version,
-          client_app_id: client_app_id # The connected app's client ID. Turns on connected-app mode for this session and infers the business sender, so the business never shares its keys or PIN.
+          client_app_id: client_app_id # The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
         )
       )
 
@@ -257,7 +257,7 @@ Older unencrypted legacy messages (which have no `conversationKeyVersion` and no
 
 ## Encrypt and send messages
 
-All six message encrypt methods return a `SendPayload`. Post `payload.requestBody` verbatim to `POST /2/chat/conversations/${payload.restConversationId}/messages`. In connected-app mode, post with the **business's OAuth token** and pass the 1:1 conversation pair (`${customerId}:${businessId}`). See [Posting results to the API](/xchat/chat-xdk/posting-to-the-api) for the full body mapping and retry rules.
+All six message encrypt methods return a `SendPayload`. Post `payload.requestBody` verbatim to `POST /2/chat/conversations/${payload.restConversationId}/messages`. In connected-app mode, post with the **connected user's OAuth token** and pass the 1:1 conversation pair (`${peerId}:${connectedUserId}`). See [Posting results to the API](/xchat/chat-xdk/posting-to-the-api) for the full body mapping and retry rules.
 
 | Method | Purpose | Required fields |
 |:-------|:--------|:----------------|
@@ -270,7 +270,7 @@ All six message encrypt methods return a `SendPayload`. Post `payload.requestBod
 
 ### Validation and conversation ID rules
 
-- **Conversation ID forms:** In connected-app mode, pass a 1:1 pair (`customerId:businessId` or `customerId-businessId`) so the SDK can inspect both participants and infer the business sender. In a direct-account session (without `clientAppId`), you can also pass a bare recipient user ID or a group ID (`g...`).
+- **Conversation ID forms:** In connected-app mode, pass a 1:1 pair (`peerId:connectedUserId` or `peerId-connectedUserId`) so the SDK can inspect both participants and infer the connected user as sender. In a direct-account session (without `clientAppId`), you can also pass a bare recipient user ID or a group ID (`g...`).
 - **1:1 participant check:** Every 1:1 send verifies that the resolved sender is one of the two participants named in the conversation ID.
 - **Digit-only IDs and versions:** User IDs must be positive integer strings with no sign or leading zeros. Key versions must be non-negative integer strings with no sign or leading zeros.
 - **SDK-generated `messageId`:** Never generate your own message ID. Reuse the same `SendPayload` when retrying a failed HTTP request so you never mint a second ID.
@@ -279,15 +279,15 @@ All six message encrypt methods return a `SendPayload`. Post `payload.requestBod
 <Tabs>
   <Tab title="TypeScript">
     ```typescript
-    const conversationId = `${customerId}:${businessId}`;
+    const conversationId = `${peerId}:${connectedUserId}`;
 
-    // Text message (appChat infers businessId automatically from the 1:1 pair)
+    // Text message (appChat infers connectedUserId automatically from the 1:1 pair)
     const msg = await appChat.encryptMessageAsync({
       conversationId,
       text: "Your order has shipped.",
       ttlMsec: 86_400_000, // optional disappearing message TTL
     });
-    await xApiAsBusiness.post(
+    await xApiAsUser.post(
       `/2/chat/conversations/${msg.restConversationId}/messages`,
       msg.requestBody,
     );
@@ -298,7 +298,7 @@ All six message encrypt methods return a `SendPayload`. Post `payload.requestBod
       text: "Sounds good.",
       replyToEvent: originalEventB64,
     });
-    await xApiAsBusiness.post(
+    await xApiAsUser.post(
       `/2/chat/conversations/${reply.restConversationId}/messages`,
       reply.requestBody,
     );
@@ -337,12 +337,12 @@ All six message encrypt methods return a `SendPayload`. Post `payload.requestBod
         EncryptReplyParams,
     )
 
-    conversation_id = f"{customer_id}:{business_id}"
+    conversation_id = f"{peer_id}:{connected_user_id}"
 
     msg = app_chat.encrypt_message(
         EncryptMessageParams(conversation_id, "Your order has shipped.", ttl_msec=86_400_000)
     )
-    x_api_as_business.post(
+    x_api_as_user.post(
         f"/2/chat/conversations/{msg.rest_conversation_id}/messages",
         dict(msg.request_body),
     )
@@ -372,7 +372,7 @@ All six message encrypt methods return a `SendPayload`. Post `payload.requestBod
 
 ### Alternative: sending from a direct-account session
 
-When operating an account you own directly (a business's own self-hosted server, a project-owned bot, or a browser client without `clientAppId`), call the same six methods on that `Chat` instance. That session also supports group conversations (`g...`), self-DMs, and bare recipient user IDs, and posts `requestBody` with that account's own OAuth token.
+When operating an account you own directly (a self-hosted server for your own account, a project-owned bot, or a browser client without `clientAppId`), call the same six methods on that `Chat` instance. That session also supports group conversations (`g...`), self-DMs, and bare recipient user IDs, and posts `requestBody` with that account's own OAuth token.
 
 ### Replies, edits, and single-attachment targets
 
@@ -405,7 +405,7 @@ Both `encryptMessage` and `encryptReply` accept optional `quickReply` and `ctas`
 
 ```typescript
 const payload = await appChat.encryptMessageAsync({
-  conversationId: `${customerId}:${businessId}`,
+  conversationId: `${peerId}:${connectedUserId}`,
   text: "Need help with your order?",
   quickReply: {
     request: {
