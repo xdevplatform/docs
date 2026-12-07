@@ -1,0 +1,452 @@
+---
+title: "Send and receive encrypted messages"
+sidebarTitle: Sending and receiving
+description: "Decrypt batches and live events, choose between sync and async methods, and send messages, replies, forwards, reactions, edits, rich text, quick replies, CTAs, and files."
+keywords: ["decryptEvents", "decryptEvent", "encryptMessage", "encryptReply", "encryptForward", "encryptAddReaction", "encryptEdit", "encryptFile", "quickReply", "ctas", "v0.8.0"]
+---
+
+This page covers how to receive and send every message type in the Chat XDK, including the tradeoffs between synchronous and asynchronous methods.
+
+The primary examples below use the default **connected-app session** (`appChat` configured with the app owner's keys and `clientAppId` on `setIdentity`, added in Chat XDK **v0.8.0**). For accounts you own directly (without `clientAppId`), every decrypt and encrypt call has the same signature.
+
+---
+
+## Sync vs async methods
+
+How you call encrypt and decrypt methods depends on your language binding.
+
+| Runtime | Async methods | Sync methods |
+|:--------|:--------------|:-------------|
+| **JavaScript, TypeScript, and C# (.NET)** | `decryptEventsAsync`, `encryptMessageAsync`, `encryptReplyAsync`, `encryptForwardAsync`, `encryptAddReactionAsync`, `encryptRemoveReactionAsync`, `encryptEditAsync`, `encryptFileAsync`, `fileEncryptorAsync` (PascalCase in C#) | `decryptEvents`, `decryptEvent`, `encryptMessage`, `encryptReply`, `encryptForward`, `encryptAddReaction`, `encryptRemoveReaction`, `encryptEdit`, `encryptFile`, `fileEncryptor` |
+| **Python, Go, Rust, Java, and Ruby** | Not needed for crypto hooks (regular methods invoke hooks synchronously on the calling thread) | `decrypt_events`, `decrypt_event`, `encrypt_message`, `encrypt_reply`, `encrypt_forward`, `encrypt_add_reaction`, `encrypt_remove_reaction`, `encrypt_edit`, `encrypt_file`, `file_encryptor` |
+
+Choose between sync and async in JavaScript, TypeScript, and .NET based on how your app manages keys:
+
+- **Use `*Async` methods** when you register `resolvePublicKeys` or `resolveConversationKeys`. The SDK automatically fetches missing signer public keys, missing participant public keys (in connected-app mode), and cold-cache conversation keys before running the operation.
+- **Use sync methods** when you preload all keys up front with `addPublicKeys` and `addConversationKeys` (or pass keys explicitly on every call) and want a guarantee that no network requests run during encryption or decryption.
+
+---
+
+## Receive and decrypt events
+
+The SDK offers two decrypt methods with distinct jobs:
+
+| Method | Best for | Error handling | Fetches missing keys via hooks |
+|:-------|:---------|:---------------|:-------------------------------|
+| **`decryptEvents`** (`decryptEventsAsync` in JS and .NET) | Initial loads, history pagination, or any event from a sender you might not have cached | Collects per-event failures in `errors` and never aborts the batch (throws only on invalid params) | Yes (when `signingKeys` is omitted and a hook is set) |
+| **`decryptEvent`** | Single real-time webhook or stream event when conversation and signing keys are already stored | Throws on failure | Never |
+
+Always pass both `meta.conversation_key_events` and `data[].encoded_event` from `GET /2/chat/conversations/{id}/events` together into `decryptEvents`. Leaving out `meta.conversation_key_events` leaves messages unable to find their conversation key.
+
+<Tabs>
+  <Tab title="TypeScript">
+    ```typescript
+    import { createChat } from "@xdevplatform/chat-xdk-server";
+
+    const appChat = await createChat({ resolvePublicKeys });
+    appChat.importKeys({ keys: appOwnerKeyBytes, signingKeyVersion: appOwnerKeyVersion });
+    appChat.setIdentity({
+      userId: appOwnerId,
+      signingKeyVersion: appOwnerKeyVersion,
+      clientAppId, // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
+    });
+
+    // Batch load from GET /2/chat/conversations/{peerId}-{connectedUserId}/events
+    // using the connected user's OAuth token.
+    const rawEvents = [
+      ...(page.meta?.conversation_key_events ?? []),
+      ...(page.data ?? []).map((item) => item.encoded_event),
+    ];
+
+    const batch = await appChat.decryptEventsAsync({ events: rawEvents });
+    for (const item of batch.events) {
+      if (item.event.type === "message" && item.event.content?.contentType === "text") {
+        console.log(item.event.senderId, item.event.content.text);
+      }
+    }
+
+    // Single live event (webhook or stream) after keys are cached.
+    const live = appChat.decryptEvent({ eventB64: webhookPayload.encoded_event });
+    if (live.type === "message" && live.content?.contentType === "text") {
+      console.log(live.senderId, live.content.text);
+    }
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    from chat_xdk import (
+        Chat,
+        DecryptEventParams,
+        DecryptEventsParams,
+        ImportKeysParams,
+        SetIdentityParams,
+    )
+
+    app_chat = Chat()
+    app_chat.set_resolve_public_keys(resolve_public_keys)
+    app_chat.import_keys(
+        ImportKeysParams(app_owner_key_bytes, signing_key_version=app_owner_key_version)
+    )
+    app_chat.set_identity(
+        SetIdentityParams(
+            app_owner_id,
+            app_owner_key_version,
+            client_app_id=client_app_id,  # The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
+        )
+    )
+
+    raw_events = [
+        *(page.get("meta", {}).get("conversation_key_events") or []),
+        *(item["encoded_event"] for item in page.get("data") or []),
+    ]
+
+    batch = app_chat.decrypt_events(DecryptEventsParams(raw_events))
+    for item in batch["events"]:
+        ev = item["event"]
+        if ev["type"] == "Message" and ev["content"]["content_type"] == "Text":
+            print(ev["sender_id"], ev["content"]["text"])
+
+    # Single live event (omitted conversation_keys resolves from the key cache).
+    live = app_chat.decrypt_event(DecryptEventParams(webhook_payload["encoded_event"]))
+    ```
+  </Tab>
+  <Tab title="Go">
+    ```go
+    appChat := chatxdk.New()
+    defer appChat.Close()
+    appChat.SetResolvePublicKeys(resolvePublicKeys)
+    _ = appChat.ImportKeys(chatxdk.ImportKeysParams{
+        Keys:              appOwnerKeyBytes,
+        SigningKeyVersion: appOwnerKeyVersion,
+    })
+    _ = appChat.SetIdentity(chatxdk.SetIdentityParams{
+        UserID:            appOwnerID,
+        SigningKeyVersion: appOwnerKeyVersion,
+        ClientAppID:       clientAppID, // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
+    })
+
+    batch, err := appChat.DecryptEvents(chatxdk.DecryptEventsParams{Events: rawEvents})
+    if err != nil {
+        log.Fatal(err)
+    }
+    for _, item := range batch.Events {
+        if item.Event.Type == "Message" {
+            fmt.Println(item.Event.AsMessage().Text())
+        }
+    }
+
+    live, err := appChat.DecryptEvent(chatxdk.DecryptEventParams{EventB64: webhookEventB64})
+    ```
+  </Tab>
+  <Tab title="Rust">
+    ```rust
+    use chat_xdk_core::{
+        ChatCore, DecryptEventParams, DecryptEventsParams, Event, ImportKeysParams,
+        SetIdentityParams,
+    };
+
+    let app_chat = ChatCore::new();
+    app_chat.set_resolve_public_keys(Some(resolve_public_keys));
+    app_chat.import_keys(
+        &ImportKeysParams::new(app_owner_key_bytes)
+            .with_signing_key_version(app_owner_key_version),
+    )?;
+    app_chat.set_identity(
+        &SetIdentityParams::new(app_owner_id, app_owner_key_version)
+            .with_client_app_id(client_app_id), // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
+    )?;
+
+    let batch = app_chat.decrypt_events(&DecryptEventsParams::new(raw_events))?;
+    for item in &batch.events {
+        if let Event::Message(msg) = &item.event {
+            println!("{}: {}", msg.meta.sender_id.as_deref().unwrap_or("?"), msg.text().unwrap_or(""));
+        }
+    }
+
+    let live = app_chat.decrypt_event(&DecryptEventParams::new(webhook_event_b64, Default::default()))?;
+    ```
+  </Tab>
+  <Tab title="C#">
+    ```csharp
+    using var appChat = new Chat();
+    appChat.ResolvePublicKeys = ResolvePublicKeysAsync;
+    appChat.ImportKeys(new ImportKeysParams(appOwnerKeyBytes)
+    {
+        SigningKeyVersion = appOwnerKeyVersion,
+    });
+    appChat.SetIdentity(new SetIdentityParams(appOwnerId, appOwnerKeyVersion)
+    {
+        ClientAppId = clientAppId, // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
+    });
+
+    var batch = await appChat.DecryptEventsAsync(new DecryptEventsParams(rawEvents));
+    foreach (var item in batch.Events)
+    {
+        if (item.Event.GetProperty("type").GetString() == "Message")
+        {
+            Console.WriteLine(item.Event.GetProperty("content").GetProperty("text").GetString());
+        }
+    }
+
+    var live = appChat.DecryptEvent(new DecryptEventParams(webhookEventB64));
+    ```
+  </Tab>
+  <Tab title="Java">
+    ```java
+    try (Chat appChat = new Chat()) {
+        appChat.setResolvePublicKeys(resolvePublicKeys);
+        appChat.importKeys(new ImportKeysParams(appOwnerKeyBytes, appOwnerKeyVersion));
+        SetIdentityParams identity = new SetIdentityParams(appOwnerId, appOwnerKeyVersion);
+        identity.clientAppId = clientAppId; // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
+        appChat.setIdentity(identity);
+
+        DecryptEventsResult batch = appChat.decryptEvents(new DecryptEventsParams(rawEvents));
+        for (DecryptedEvent item : batch.events) {
+            if ("Message".equals(item.event.path("type").asText())) {
+                System.out.println(item.event.path("content").path("text").asText());
+            }
+        }
+
+        JsonNode live = appChat.decryptEvent(new DecryptEventParams(webhookEventB64));
+    }
+    ```
+  </Tab>
+  <Tab title="Ruby">
+    ```ruby
+    ChatXdk::Chat.open do |app_chat|
+      app_chat.set_resolve_public_keys { |ids| resolve_public_keys(ids) }
+      app_chat.import_keys(
+        ChatXdk::ImportKeysParams.new(
+          keys: app_owner_key_bytes,
+          signing_key_version: app_owner_key_version
+        )
+      )
+      app_chat.set_identity(
+        ChatXdk::SetIdentityParams.new(
+          user_id: app_owner_id,
+          signing_key_version: app_owner_key_version,
+          client_app_id: client_app_id # The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
+        )
+      )
+
+      batch = app_chat.decrypt_events(ChatXdk::DecryptEventsParams.new(events: raw_events))
+      batch.events.each do |item|
+        ev = item.event
+        if ev["type"] == "Message"
+          puts "#{ev['sender_id']}: #{ev.dig('content', 'text')}"
+        end
+      end
+
+      live = app_chat.decrypt_event(ChatXdk::DecryptEventParams.new(event_b64: webhook_event_b64))
+    end
+    ```
+  </Tab>
+</Tabs>
+
+### Event casing differences
+
+JavaScript and TypeScript are the only bindings that use `camelCase` for enum discriminator values as well as field names (`type: "message"`, `contentType: "text"`, `replyPreviewValidation: "valid"`). Every other binding uses `PascalCase` discriminator values and `snake_case` field names (`"Message"`, `"Text"`, `"Valid"`). When porting code to or from JavaScript, update every discriminator check so comparisons do not silently miss.
+
+### Signature verification and unencrypted legacy messages
+
+Signature verification is fail-closed by default (`rejectUnverified = true`). Signed events without a matching signing key and events with an invalid signature are rejected.
+
+Older unencrypted legacy messages (which have no `conversationKeyVersion` and no signature) return as plaintext with `verified: false` by default, while unencrypted messages sent after a conversation became encrypted are rejected. See [Unencrypted chats](/xchat/chat-xdk/unencrypted-chats) for full details and `setRejectUnverified(false)` tradeoffs.
+
+---
+
+## Encrypt and send messages
+
+All six message encrypt methods return a `SendPayload`. Post `payload.requestBody` verbatim to `POST /2/chat/conversations/${payload.restConversationId}/messages`. In connected-app mode, post with the **connected user's OAuth token** and pass the 1:1 conversation pair (`${peerId}:${connectedUserId}`). See [Posting results to the API](/xchat/chat-xdk/posting-to-the-api) for the full body mapping and retry rules.
+
+| Method | Purpose | Required fields |
+|:-------|:--------|:----------------|
+| `encryptMessage` | Send a new text message, attachment, quick reply, or CTA | `conversationId`, `text` |
+| `encryptReply` | Send a threaded reply with a validated quote preview | `conversationId`, `text`, and `replyToEvent` (or explicit `replyToSequenceId` + `replyToMessageId`) |
+| `encryptForward` | Forward an existing message as the X apps' forward sheet does | `conversationId`, `forwardedText` (empty only if `attachments` is set) |
+| `encryptAddReaction` | Add an emoji reaction to a message or single attachment | `emoji` and `targetEvent` (or explicit `conversationId` + `targetMessageSequenceId`) |
+| `encryptRemoveReaction` | Remove an emoji reaction using the same parameters as add | `emoji` and `targetEvent` (or explicit `conversationId` + `targetMessageSequenceId`) |
+| `encryptEdit` | Replace the text and entities of an existing message | `updatedText` and `targetEvent` (or explicit `conversationId` + `targetMessageSequenceId` + `targetMessageId` in v1) |
+
+### Validation and conversation ID rules
+
+- **Conversation ID forms:** In connected-app mode, pass a 1:1 pair (`peerId:connectedUserId` or `peerId-connectedUserId`) so the SDK can inspect both participants and infer the connected user as sender. In a direct-account session (without `clientAppId`), you can also pass a bare recipient user ID or a group ID (`g...`).
+- **1:1 participant check:** Every 1:1 send verifies that the resolved sender is one of the two participants named in the conversation ID.
+- **Digit-only IDs and versions:** User IDs must be positive integer strings with no sign or leading zeros. Key versions must be non-negative integer strings with no sign or leading zeros.
+- **SDK-generated `messageId`:** Never generate your own message ID. Reuse the same `SendPayload` when retrying a failed HTTP request so you never mint a second ID.
+- **Payload size limit:** Encrypted message payloads are capped at 20 KB (about 11,000 UTF-8 plaintext bytes).
+
+<Tabs>
+  <Tab title="TypeScript">
+    ```typescript
+    const conversationId = `${peerId}:${connectedUserId}`;
+
+    // Text message (appChat infers connectedUserId automatically from the 1:1 pair)
+    const msg = await appChat.encryptMessageAsync({
+      conversationId,
+      text: "Your order has shipped.",
+      ttlMsec: 86_400_000, // optional disappearing message TTL
+    });
+    await xApiAsUser.post(
+      `/2/chat/conversations/${msg.restConversationId}/messages`,
+      msg.requestBody,
+    );
+
+    // Threaded reply quoting the original event
+    const reply = await appChat.encryptReplyAsync({
+      conversationId,
+      text: "Sounds good.",
+      replyToEvent: originalEventB64,
+    });
+    await xApiAsUser.post(
+      `/2/chat/conversations/${reply.restConversationId}/messages`,
+      reply.requestBody,
+    );
+
+    // Forward a message with an optional comment
+    const forward = await appChat.encryptForwardAsync({
+      conversationId: otherOneToOneConversationId,
+      forwardedText: originalText,
+      text: "Sharing this update.",
+    });
+
+    // Add and remove a reaction targeting the raw event
+    const addReaction = await appChat.encryptAddReactionAsync({
+      targetEvent: originalEventB64,
+      emoji: "👍",
+    });
+    const removeReaction = await appChat.encryptRemoveReactionAsync({
+      targetEvent: originalEventB64,
+      emoji: "👍",
+    });
+
+    // Edit an existing message
+    const edit = await appChat.encryptEditAsync({
+      targetEvent: sentEventB64,
+      updatedText: "Your order shipped today.",
+    });
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    from chat_xdk import (
+        EncryptEditParams,
+        EncryptForwardParams,
+        EncryptMessageParams,
+        EncryptReactionParams,
+        EncryptReplyParams,
+    )
+
+    conversation_id = f"{peer_id}:{connected_user_id}"
+
+    msg = app_chat.encrypt_message(
+        EncryptMessageParams(conversation_id, "Your order has shipped.", ttl_msec=86_400_000)
+    )
+    x_api_as_user.post(
+        f"/2/chat/conversations/{msg.rest_conversation_id}/messages",
+        dict(msg.request_body),
+    )
+
+    reply = app_chat.encrypt_reply(
+        EncryptReplyParams(conversation_id, "Sounds good.", original_event_b64)
+    )
+
+    forward = app_chat.encrypt_forward(
+        EncryptForwardParams(
+            other_one_to_one_conversation_id,
+            original_text,
+            text="Sharing this update.",
+        )
+    )
+
+    reaction_params = EncryptReactionParams(original_event_b64, "👍")
+    add_reaction = app_chat.encrypt_add_reaction(reaction_params)
+    remove_reaction = app_chat.encrypt_remove_reaction(reaction_params)
+
+    edit = app_chat.encrypt_edit(
+        EncryptEditParams(sent_event_b64, "Your order shipped today.")
+    )
+    ```
+  </Tab>
+</Tabs>
+
+### Alternative: sending from a direct-account session
+
+When operating an account you own directly (a self-hosted server for your own account, a project-owned bot, or a browser client without `clientAppId`), call the same six methods on that `Chat` instance. That session also supports group conversations (`g...`), self-DMs, and bare recipient user IDs, and posts `requestBody` with that account's own OAuth token.
+
+### Replies, edits, and single-attachment targets
+
+Pass `replyToEvent` (the raw base64 event) whenever you still have it. The SDK derives the quoted preview from the event and embeds the signed original so recipients can validate it.
+
+- If the original message was encrypted under an older conversation key version, pass those raw key-change events in `replyToCkces`.
+- If the original message was edited, pass the raw edit event in `replyToEditEvent` so the preview quotes the edited text.
+- On receive, check `event.replyPreviewValidation` (`"valid"` or `"invalid"` in JavaScript, `"Valid"` or `"Invalid"` in other bindings). Treat `"invalid"` or absent validation on a preview as untrusted.
+- To reply or react to one attachment of a multi-attachment message (such as one photo in an album), pass `replyToAttachmentId` on `EncryptReplyParams` or `targetAttachmentId` on `EncryptReactionParams`. Both require the raw event (`replyToEvent` or `targetEvent`) and work on v1 messages that assign each attachment an `attachmentId`.
+- Give a freshly sent message a few seconds to deliver before sending its first edit. If an edit arrives before the original message on a client, the original may never appear.
+
+---
+
+## Rich text, quick replies, CTAs, and attachments
+
+### Rich-text entities
+
+The SDK does not auto-detect URLs or mentions in `text`. To make links or mentions clickable, pass `entities` using **UTF-8 byte offsets** (`start` inclusive, `end` exclusive).
+
+- **JavaScript, Python, and Go** use positional tuples: `[start, end, type]` (Python `(start, end, type)`).
+- **Rust, C#, and Java** use `EntityDescriptor` objects (`{ start, end, entity_type }`).
+- **Supported types:** `"url"`, `"mention"`, `"hashtag"`, `"cashtag"`, `"email"`, `"address"`, and `"phone_number"` (or `"phoneNumber"`). Out-of-bounds offsets or unknown types fail with `InvalidInput`.
+
+### Quick replies and call-to-action buttons
+
+Both `encryptMessage` and `encryptReply` accept optional `quickReply` and `ctas` fields.
+
+- **`quickReply`:** Pass either `{ request: { options: { id, options: [{ id, label, metadata, description }] } } }` to offer choices, or `{ response: { options: { requestId, metadata, selectedOptionId } } }` to answer one (snake_case keys in Python and native bindings). Passing both or neither fails with `InvalidInput`.
+- **`ctas`:** Pass a list of `{ label, url }` buttons. Any entry with a missing, empty, or whitespace-only `label` or `url` fails with `InvalidInput`.
+
+```typescript
+const payload = await appChat.encryptMessageAsync({
+  conversationId: `${peerId}:${connectedUserId}`,
+  text: "Need help with your order?",
+  quickReply: {
+    request: {
+      options: {
+        id: "support-menu",
+        options: [
+          { id: "track", label: "Track package", metadata: "track" },
+          { id: "agent", label: "Talk to support", metadata: "agent" },
+        ],
+      },
+    },
+  },
+  ctas: [{ label: "Open help center", url: "https://example.com/help" }],
+});
+```
+
+### Attachments
+
+Pass `attachments` on `encryptMessage`, `encryptReply`, or `encryptForward`. Attachment descriptor keys stay `snake_case` across JavaScript and Python:
+
+- **Media:** `{ attachment_type: "media", media_hash_key, width, height, filesize_bytes, filename, media_type?, duration_millis?, plaintext_sha256? }`. Use `encryptedFileSize(plaintext.length)` for `filesize_bytes`. Optional `plaintext_sha256` is the base64 SHA-256 digest of the plaintext bytes so recipients can verify integrity.
+- **URL card:** `{ attachment_type: "url", url, display_title?, banner_image?, favicon_image? }`. Image descriptors require `media_hash_key`, `filesize_bytes`, and `filename`.
+- **Post:** `{ attachment_type: "post", rest_id?, post_url? }`. Provide at least one of `rest_id` or `post_url`.
+
+Multiple attachments in one message are allowed only when every attachment is an image, GIF, or video (`media_type` 1, 2, or 3, or omitted), up to 10 attachments. Audio files, generic files, URL cards, and posts must be sent as the sole attachment.
+
+---
+
+## Encrypt and decrypt files
+
+Message attachments use a key derived from the message itself, so always follow this sequence when sending a file:
+
+1. Initialize the upload (`POST /2/chat/media/upload/initialize`) with `total_bytes = encryptedFileSize(plaintext.length)` to receive `session_id` and `media_hash_key`. Start a fresh upload for every file on every message and never reuse a `media_hash_key`.
+2. Call `encryptMessage` (or `encryptReply`) with `media_hash_key` in `attachments`.
+3. Encrypt the file with `encryptFile` (or incremental `fileEncryptor`) using `payload.eventB64` and `media_hash_key`.
+4. Upload the encrypted chunks (`append` then `finalize`), then post `payload.requestBody` to send the message.
+
+For large files, use `fileEncryptor` and `fileDecryptor` so memory stays bounded by your chunk size (for example, 1 MB). Feed chunks with `push(chunk)`, then call `finish()` once. On decrypt, do not treat pushed bytes as valid until `finish()` succeeds, because `finish()` detects truncated files.
+
+<Warning>
+In JavaScript and TypeScript, `finish()` consumes and frees the WebAssembly encryptor or decryptor. Never call `free()` after `finish()`. Call `free()` only inside an error handler if you abandon the stream before calling `finish()`.
+</Warning>
+
+For standalone files that are not attached to a message (such as a group avatar), use `encryptFileWithKey` and `decryptFileWithKey` with the raw 32-byte conversation key. For the complete HTTP upload and download walkthrough, see [Media](/xchat/media).

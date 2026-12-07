@@ -67,7 +67,8 @@ For webhooks, OAuth, HTTP status codes, and rate limits, use the general [X API]
 Secure key backup (`unlock`, `setup`, `change_pin`, `delete`) sends multiple recovery requests directly to the backup realms from your caller's egress IP. Those realms enforce an **IP-based rate limit** at the edge (around 30 `unlock()` calls per minute per egress IP) that is independent of `api.x.com` rate limits — X API rate-limit elevations do not raise it.
 
 - **Never call `unlock(passcode)` per message or per request** from server infrastructure or shared NAT IPs.
-- **Unlock once and reuse the `Chat` instance in memory** for the lifetime of the worker/session, or (on native bindings: Python, Go, Rust, C#, Java) unlock once, store the `export_keys()` blob in a secret manager or HSM, and load it with `import_keys()` on startup.
+- **Apps acting for a user** should use [connected apps](/xchat/chat-xdk/connected-apps) instead of unlocking user PINs on a server.
+- **For accounts you own directly**, unlock once and reuse the `Chat` instance in memory, or store your `export_keys()` blob in a secret manager or HSM and load it with `import_keys()` on startup.
 
 ### Key registration fails or breaks the official X app
 
@@ -76,51 +77,95 @@ Secure key backup (`unlock`, `setup`, `change_pin`, `delete`) sends multiple rec
 
 ### Encrypt or decrypt fails because keys or identity are not set
 
-Load private keys first, then set the **session identity**: your user id plus the `public_key_version` from your record on X. The `encrypt_*` and `prepare_*` methods sign with it; calling them with no session identity (and no explicit per-call override) is an error.
+Load private keys first, then call `setIdentity` with the account's user ID and registered `public_key_version` (plus `clientAppId` for connected-app sessions, or omit `clientAppId` for direct-account sessions). Calling an encrypt or prepare method without a session identity fails with `InvalidState`.
 
 <Tabs>
-  <Tab title="Python">
-    ```python
-    chat.unlock(passcode)  # or: chat.import_keys(blob)
-    chat.set_identity(my_user_id, signing_key_version)
-    ```
-  </Tab>
   <Tab title="TypeScript">
     ```typescript
-    await chat.unlock(passcode);
-    chat.setIdentity(myUserId, signingKeyVersion);
+    appChat.importKeys({ keys: appOwnerKeyBytes, signingKeyVersion: appOwnerKeyVersion });
+    appChat.setIdentity({
+      userId: appOwnerId,
+      signingKeyVersion: appOwnerKeyVersion,
+      clientAppId, // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
+    });
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    app_chat.import_keys(
+        ImportKeysParams(app_owner_key_bytes, signing_key_version=app_owner_key_version)
+    )
+    app_chat.set_identity(
+        SetIdentityParams(
+            app_owner_id,
+            app_owner_key_version,
+            client_app_id=client_app_id,  # The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
+        )
+    )
     ```
   </Tab>
   <Tab title="Rust">
     ```rust
-    chat.import_keys(&blob)?;
-    chat.set_identity(&my_user_id, &signing_key_version);
+    app_chat.import_keys(
+        &ImportKeysParams::new(app_owner_key_bytes)
+            .with_signing_key_version(app_owner_key_version),
+    )?;
+    app_chat.set_identity(
+        &SetIdentityParams::new(app_owner_id, app_owner_key_version)
+            .with_client_app_id(client_app_id), // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
+    )?;
     ```
   </Tab>
   <Tab title="Go">
     ```go
-    blob, _ := chatxdk.Base64ToBytes(privateKeysB64)
-    _ = chat.ImportKeys(blob)
-    _ = chat.SetIdentity(myUserID, signingKeyVersion)
+    blob, _ := chatxdk.Base64ToBytes(appOwnerPrivateKeysB64)
+    _ = appChat.ImportKeys(chatxdk.ImportKeysParams{
+        Keys:              blob,
+        SigningKeyVersion: appOwnerKeyVersion,
+    })
+    _ = appChat.SetIdentity(chatxdk.SetIdentityParams{
+        UserID:            appOwnerID,
+        SigningKeyVersion: appOwnerKeyVersion,
+        ClientAppID:       clientAppID, // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
+    })
     ```
   </Tab>
   <Tab title="C#">
     ```csharp
-    chat.ImportKeys(blobBytes);
-    chat.SetIdentity(myUserId, signingKeyVersion);
+    appChat.ImportKeys(new ImportKeysParams(appOwnerKeyBytes)
+    {
+        SigningKeyVersion = appOwnerKeyVersion,
+    });
+    appChat.SetIdentity(new SetIdentityParams(appOwnerId, appOwnerKeyVersion)
+    {
+        ClientAppId = clientAppId, // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
+    });
     ```
   </Tab>
   <Tab title="Java">
     ```java
-    chat.importKeys(blobBytes);
-    chat.setIdentity(myUserId, signingKeyVersion);
+    appChat.importKeys(new ImportKeysParams(appOwnerKeyBytes, appOwnerKeyVersion));
+    SetIdentityParams identity = new SetIdentityParams(appOwnerId, appOwnerKeyVersion);
+    identity.clientAppId = clientAppId; // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
+    appChat.setIdentity(identity);
     ```
   </Tab>
 </Tabs>
 
+### Connected-app mode errors
+
+When `clientAppId` is set on `setIdentity`, connected-app mode applies to the whole `Chat` session and supports non-self 1:1 conversations only:
+
+- **Missing participant public keys:** Preload both participants with `addPublicKeys`, or call an `*Async` method (`encryptMessageAsync`, `prepareMarkConversationReadAsync`) with `resolvePublicKeys` configured.
+- **Neither participant authorizes the app:** Confirm the user authorized your app with DM scopes and re-fetch `GET /2/users/{id}/public_keys`.
+- **Both participants authorize the app:** Pass an explicit `senderId` for the user you are acting on behalf of.
+- **Unsupported action error:** `prepareMessageDelete`, conversation key-change prepares, and all group or settings prepares throw `InvalidInput` in connected-app mode. Create a separate `Chat` instance without `clientAppId` for direct actions as the app owner.
+
+See [Connected apps](/xchat/chat-xdk/connected-apps) and [Chat XDK errors](/xchat/chat-xdk/errors#connected-app-mode-errors) for the complete list.
+
 ### Your local public key never matches the account's registered keys
 
-Clients often need to answer *"is the key on this device one of the keys registered to this account?"*, after a restore or import, to adopt the right `public_key_version`, or to decide whether onboarding already happened. Comparing the Chat XDK's `get_public_keys` output against the API's `public_key` field **as strings always fails**, even for the same key, because the two use different encodings:
+Call `matchesRegisteredKey(publicKeyB64)` (`matches_registered_key` in Python, Rust, Go, and Ruby) on the Chat XDK to check whether the loaded identity key matches a `public_key` value from `GET /2/users/{id}/public_keys`. Comparing the Chat XDK's `get_public_keys` output against the API's `public_key` field **as strings always fails**, even for the same key, because the two use different encodings:
 
 - The **API** stores and returns the key exactly as registration uploaded it: the DER (SPKI) encoding, which is the raw key behind a fixed algorithm-identifier prefix
 - The **Chat XDK**'s `get_public_keys` returns the raw key alone, without that prefix
@@ -210,7 +255,7 @@ They may not have finished onboarding. After they register, load `public_key`, `
 
 Verification is **fail-closed by default** (`reject_unverified = true`): the SDK already rejects unverified signed events, so a failure here means the verification inputs are wrong, not that you need to turn checking on. Common causes:
 
-- Missing or incomplete signing-key entry for the **sender** (all fields required by the Chat XDK; see the [Chat XDK](/xchat/xchat-xdk) reference)
+- Missing or incomplete signing-key entry for the **sender** (see [Public keys](/xchat/chat-xdk/public-keys) and [Chat XDK errors](/xchat/chat-xdk/errors))
 - No signing keys passed on the call and none stored via `set_signing_keys`
 - The sender rotated versions: re-fetch their public keys
 - A key version below the accepted floor never verifies
@@ -268,7 +313,7 @@ These mistakes are specific to X Chat encryption (not general HTTP errors):
 | Issue | Fix |
 |:------|:----|
 | Wrong key bytes | Pass the **raw** conversation key bytes into the Chat XDK, not the encrypted key string from the API |
-| Wrong JSON field names | Map `encrypted_content` → `encoded_message_create_event` and `encoded_event_signature` → `encoded_message_event_signature` |
+| Wrong JSON field names | Prefer posting `payload.requestBody` verbatim to `/2/chat/conversations/${payload.restConversationId}/messages` (see [Posting results to the API](/xchat/chat-xdk/posting-to-the-api)). If mapping manually, send `message_id`, `encoded_message_create_event`, `encoded_message_event_signature`, and `xdk_version`. |
 | Wrong message id | Send the `message_id` from the returned payload: the SDK generates it and embeds it in the signed event, so any other value fails. On retries, reuse the same encrypted payload so the id is never minted twice |
 | Version mismatch | Align `conversation_key_version` with the key you use; align the signing key version passed to `set_identity` with your public-key record |
 | Path id form | URL paths still need the hyphenated conversation id (`:` → `-`), but for signing the SDK accepts any form: `A:B`, `A-B` (either order), or the bare recipient user id; all canonicalize to the same signed bytes |

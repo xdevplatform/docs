@@ -1,0 +1,189 @@
+---
+title: "Chat XDK overview and installation"
+sidebarTitle: Overview
+description: "Install the Chat XDK in TypeScript, JavaScript, Python, Go, Rust, C#, Java, or Ruby and learn how it fits with the X Chat API."
+keywords: ["Chat XDK", "chat-xdk", "install", "encryption SDK", "X Chat", "WASM", "Python", "TypeScript", "Go", "Rust", "C#", "Java", "Ruby", "v0.8.0"]
+---
+
+The **Chat XDK** handles key management, encryption, decryption, and signing for X Chat. It runs locally in your app and never sends your X API requests for you. Pair it with the [TypeScript](/xdks/typescript/overview), [Python](/xdks/python/overview), [Java](/xdks/java/overview), [C#](/xdks/csharp/overview), or [Ruby](/xdks/ruby/overview) XDK, or with any HTTP client that sends user-context OAuth requests to the X API.
+
+A single Rust core (`chat-xdk-core`) powers every binding. You get identical cryptography, validation rules, and error kinds across all seven languages.
+
+Connected-app mode (`clientAppId` on `setIdentity`), ready-to-post `requestBody` and `restConversationId`, `skippedConnectedApps`, and `GroupJoinRequestParams.token` were added in Chat XDK **v0.8.0**.
+
+For a full walkthrough that wires the Chat XDK to the X Chat API, see [Getting Started](/xchat/getting-started). For runnable sample bots in every language, see [chat-xdk examples](https://github.com/xdevplatform/chat-xdk/tree/main/examples).
+
+---
+
+## Core integration workflow
+
+Every binding follows the same sequence, using each language's naming convention (`camelCase` in JavaScript and Java, `snake_case` in Python, Rust, and Ruby, and `PascalCase` in Go and C#).
+
+For apps acting on behalf of a user, **connected-app mode is the default path**:
+
+1. Create a `Chat` instance and load the **app owner's** private keys with `importKeys` (or recover them through secure key backup). Never ask the user for their private keys or PIN.
+2. Call `setIdentity` once with the app owner's numeric `userId`, registered `signingKeyVersion`, and your X Developer App's numeric `clientAppId`.
+3. Register `resolvePublicKeys` (or call `addPublicKeys`) so the SDK fetches `GET /2/users/{id}/public_keys`, verifies signatures, and infers which 1:1 participant authorized your app.
+4. Decrypt 1:1 history with `decryptEvents` (or `decryptEventsAsync` in JavaScript and .NET) and live events with `decryptEvent`.
+5. Encrypt 1:1 messages, then post `requestBody` verbatim to `/2/chat/conversations/${restConversationId}/messages` using the user's OAuth token.
+
+If you instead operate an account you own directly (such as a self-hosted server for your own account, a project-owned bot, or an on-device browser client), omit `clientAppId` on `setIdentity` and load that account's own keys. See [Setup and identity](/xchat/chat-xdk/setup-and-identity) to compare both paths.
+
+---
+
+## Choose a package
+
+| Language | Package | Import | Notes |
+|:---------|:--------|:-------|:------|
+| **TypeScript and JavaScript (Node server)** | `@xdevplatform/chat-xdk-server` | `@xdevplatform/chat-xdk-server` | WebAssembly engine for Node 18+ servers. Includes `exportKeys` and `importKeys` for server secret stores. Resolves only under Node and must never be bundled into a browser app. |
+| **TypeScript and JavaScript (browser)** | `@xdevplatform/chat-xdk` | `@xdevplatform/chat-xdk` | Same WebAssembly engine for browsers and Node 18+. Stores private keys in secure key backup and does not expose key export or import. |
+| **Python** | `chatxdk` | `chat_xdk` | Python 3.10+. Supports key blobs and secure key backup. |
+| **Go** | `github.com/xdevplatform/chat-xdk/go/chatxdk` | `chatxdk` | Go 1.21+. Bundles prebuilt static libraries for macOS and Linux. |
+| **Rust** | `chat-xdk-core` | `chat_xdk_core` | Core crate exporting `ChatCore` and the async `Chat` wrapper. |
+| **C# and .NET** | `XDevPlatform.ChatXdk` | `ChatXdk` | .NET 8+ and .NET Framework 4.7.2+. Bundles native libraries for macOS, Linux, and Windows. |
+| **Java** | `com.x:chatxdk` | `com.x.chatxdk` | JDK 8+. Bundles native libraries for macOS, Linux, and Windows. |
+| **Ruby** | `chat_xdk` | `chat_xdk` (`ChatXdk`) | Ruby 3.0+. Platform gems bundle native libraries for macOS, Linux, and Windows. |
+
+---
+
+## Install the Chat XDK
+
+Install Chat XDK **v0.8.0** or later to use connected-app mode and `requestBody`.
+
+<Tabs>
+  <Tab title="TypeScript (Node server)">
+    ```bash
+    npm install @xdevplatform/chat-xdk-server
+    npm install juicebox-sdk   # optional peer dependency, needed only if you call setup(), unlock(), changePin(), or delete()
+    ```
+
+    Use this package on Node.js 18+ servers (including connected apps and bots) that load keys from a secret manager with `importKeys` and `exportKeys`. The package resolves only under the `node` export condition, so browser bundlers reject it instead of bundling it.
+  </Tab>
+  <Tab title="TypeScript (browser)">
+    ```bash
+    npm install @xdevplatform/chat-xdk
+    npm install juicebox-sdk   # optional peer dependency for setup(), unlock(), changePin(), and delete()
+    ```
+
+    The compiled WebAssembly binary ships inside the package, so no build step is needed. Requires a modern browser or Node.js 18+.
+  </Tab>
+  <Tab title="Python">
+    ```bash
+    pip install chatxdk
+    ```
+
+    The PyPI package name is `chatxdk`, and you import it as `chat_xdk`. Requires Python 3.10+.
+  </Tab>
+  <Tab title="Go">
+    ```bash
+    go get github.com/xdevplatform/chat-xdk/go/chatxdk
+    ```
+
+    Precompiled static libraries ship inside the module for macOS (`arm64`, `amd64`) and Linux (`amd64`, `arm64`, both glibc and musl). You need a C compiler (`cgo`), not a Rust toolchain. If you build on Alpine or musl Linux, pass `-tags musl`:
+
+    ```bash
+    CGO_ENABLED=1 go build -tags musl ./...
+    ```
+
+    Requires Go 1.21+.
+  </Tab>
+  <Tab title="Rust">
+    ```toml
+    [dependencies]
+    # Use default-features = false for ChatCore (key blobs and all crypto without Juicebox).
+    # Pin a release tag in production, such as tag = "v0.8.0".
+    chat-xdk-core = { git = "https://github.com/xdevplatform/chat-xdk", tag = "v0.8.0", default-features = false }
+    ```
+
+    `chat-xdk-core` depends on `thrift` 0.25 from crates.io. Enabling the default `juicebox` feature requires checking out `juicebox-systems/juicebox-sdk` alongside the repository.
+  </Tab>
+  <Tab title="C#">
+    ```bash
+    dotnet add package XDevPlatform.ChatXdk
+    ```
+
+    The package supports `.NET 8+` (`net8.0`, with zero external NuGet dependencies) and `.NET Framework 4.7.2+` (`netstandard2.0`, adding `System.Text.Json` and `System.Memory`). Native libraries for macOS (`arm64`, `x64`), Linux (`x64`, `arm64`), and Windows (`x64`, `x86`) ship inside the package.
+
+    If you target `.NET Framework 4.7.2+`, follow these requirements:
+
+    1. Set `<LangVersion>11</LangVersion>` or `<LangVersion>latest</LangVersion>` in your `.csproj` file.
+    2. Enable TLS 1.2 at startup on older Windows hosts (`ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;`).
+    3. Install the Microsoft Visual C++ 2015 to 2022 Redistributable matching your process architecture.
+  </Tab>
+  <Tab title="Java">
+    ```xml
+    <dependency>
+      <groupId>com.x</groupId>
+      <artifactId>chatxdk</artifactId>
+      <!-- Use 0.8.0 or later from https://central.sonatype.com/artifact/com.x/chatxdk -->
+      <version>0.8.0</version>
+    </dependency>
+    ```
+
+    Available on Maven Central. The JAR bundles native libraries for macOS (`arm64`, `x64`), Linux (`x64`, `arm64`), and Windows (`x64`), so no `jna.library.path` configuration is needed. Import from `com.x.chatxdk`. Requires JDK 8+.
+  </Tab>
+  <Tab title="Ruby">
+    ```bash
+    gem install chat_xdk
+    ```
+
+    Or add the gem to your `Gemfile`:
+
+    ```ruby
+    gem "chat_xdk"
+    ```
+
+    Platform gems bundle `libchat_xdk_ffi` for macOS (`arm64-darwin`, `x86_64-darwin`), Linux (`x86_64-linux`, `aarch64-linux`), and Windows (`x64-mingw-ucrt`). No Rust toolchain is needed. Import with `require "chat_xdk"` (`ChatXdk`). Requires Ruby 3.0+.
+  </Tab>
+</Tabs>
+
+---
+
+## Outbound feature-switch request
+
+The JavaScript, Python, Go, .NET, JVM, and Ruby bindings make one anonymous background HTTP request to `GET https://api.x.com/2/chat/features`. The response tells the SDK whether to send messages in the v1 format or fall back to v0.
+
+- The request sends no credentials, cookies, or tokens, and it never blocks or fails an SDK call.
+- Each chat checks features on creation, again after `setIdentity` supplies a sender user ID, and every 5 minutes after a successful response.
+- Multiple chat instances targeting the same URL share one request and cache the answer for 5 minutes.
+- Allowlist `https://api.x.com/2/chat/features` in firewalled environments. If the request is blocked, the SDK retries with backoff and sends in v0 until a response arrives.
+- If your process reaches the X API through a different host, set the `CHAT_XDK_API_BASE_URL` environment variable to that base URL.
+
+The Rust crate and C ABI never make network requests themselves. If you use Rust directly, fetch the URL returned by `chat.feature_switches_url()` without credentials every 5 minutes and pass the HTTP status code and body to `chat.set_feature_switches(status, body)`.
+
+---
+
+## Explore the Chat XDK
+
+<CardGroup cols={2}>
+  <Card title="Setup and identity" icon="key" href="/xchat/chat-xdk/setup-and-identity">
+    Create a Chat instance, configure connected-app mode or direct keys, call setIdentity, and handle multi-user servers.
+  </Card>
+  <Card title="Connected apps" icon="plug" href="/xchat/chat-xdk/connected-apps">
+    Act for a user in 1:1 conversations without holding their private keys or PIN.
+  </Card>
+  <Card title="Public keys" icon="address-book" href="/xchat/chat-xdk/public-keys">
+    Compare the resolvePublicKeys hook with addPublicKeys and see what the SDK caches.
+  </Card>
+  <Card title="Sending and receiving" icon="message" href="/xchat/chat-xdk/sending-and-receiving">
+    Choose sync or async methods, decrypt batches and live events, and send rich messages or files.
+  </Card>
+  <Card title="Unencrypted chats" icon="envelope-open-text" href="/xchat/chat-xdk/unencrypted-chats">
+    Read older unencrypted legacy Direct Messages alongside encrypted X Chat messages.
+  </Card>
+  <Card title="Conversation keys" icon="arrows-rotate" href="/xchat/chat-xdk/conversation-keys">
+    Start 1:1 conversations, rotate keys, fetch keys on a cold cache, and recover failed sends.
+  </Card>
+  <Card title="Groups" icon="users" href="/xchat/chat-xdk/groups">
+    Create groups, change membership, update encrypted metadata, and manage admins and invites.
+  </Card>
+  <Card title="Read receipts and other actions" icon="check-double" href="/xchat/chat-xdk/actions">
+    Sign read receipts, deletes, message TTLs, mute, archive, screen capture, and utility helpers.
+  </Card>
+  <Card title="Posting results to the API" icon="paper-plane" href="/xchat/chat-xdk/posting-to-the-api">
+    Post requestBody with restConversationId or map individual fields to every X Chat endpoint.
+  </Card>
+  <Card title="Errors" icon="triangle-exclamation" href="/xchat/chat-xdk/errors">
+    Handle error kinds across every binding, PIN guess limits, and permanent verification failures.
+  </Card>
+</CardGroup>
