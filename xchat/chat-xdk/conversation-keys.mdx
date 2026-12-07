@@ -2,10 +2,10 @@
 title: "Manage conversation keys and key changes"
 sidebarTitle: Conversation keys
 description: "Fetch conversation keys on a cold cache, recover from send failures, use the conversation-key cache, and create or rotate conversation keys with connected apps."
-keywords: ["prepareConversationKeyChange", "setCacheKeys", "resolveConversationKeys", "addConversationKeys", "recoverSend", "skippedConnectedApps", "extractConversationKeys", "v0.8.0"]
+keywords: ["prepareConversationKeyChange", "setCacheKeys", "resolveConversationKeys", "addConversationKeys", "recoverSend", "skippedConnectedApps", "extractConversationKeys", "v0.8.0", "v0.8.1"]
 ---
 
-Every X Chat conversation encrypts messages under a versioned symmetric conversation key. This page covers how to fetch, cache, recover, create, and rotate conversation keys with the Chat XDK (including the connected-app and `requestBody` updates added in **v0.8.0**).
+Every X Chat conversation encrypts messages under a versioned symmetric conversation key. This page covers how to fetch, cache, recover, create, and rotate conversation keys with the Chat XDK (including connected-app mode and `requestBody` added in **v0.8.0**, and connected-app 1:1 conversation key creation and rotation added in **v0.8.1**).
 
 ---
 
@@ -27,7 +27,7 @@ If `POST /2/chat/conversations/{id}/messages` fails because the conversation key
 | `SendProblem` | What `recoverSend` does | Returned `action` | Next step |
 |:--------------|:------------------------|:------------------|:----------|
 | `conversationKeyOutOfDate` (`"conversation_key_out_of_date"` in Python and native bindings) | Fetches or verifies supplied `conversationKeys`, requires a strictly newer v6+ key (rejecting stale or downgrade replays), and updates the cache. Works in both connected-app and direct-account sessions. | `reencrypt` (`"reencrypt"`) | Re-encrypt the message and retry `POST .../messages`. |
-| `recipientKeyChanged` (`"recipient_key_changed"` in Python and native bindings) | Clears public-key lookup cooldowns, refreshes participant public keys, and prepares and caches a rotated conversation key change. Direct-account sessions only (throws `InvalidInput` in connected-app mode). | `rotateKey` (`"rotate_key"`) | Post `recovery.keyChange.requestBody` to `POST /2/chat/conversations/{id}/keys`, then re-encrypt and retry the send. |
+| `recipientKeyChanged` (`"recipient_key_changed"` in Python and native bindings) | Clears public-key lookup cooldowns, refreshes participant public keys, and prepares and caches a rotated conversation key change. Works in direct-account sessions and (starting in **v0.8.1**) for non-self 1:1 conversations in connected-app mode (rejects groups, self-DMs, and bare recipient IDs with `InvalidInput`). | `rotateKey` (`"rotate_key"`) | Post `recovery.keyChange.requestBody` to `POST /2/chat/conversations/{restConversationId}/keys` (with the connected user's OAuth token in connected-app mode), then re-encrypt and retry the send. |
 
 <Tabs>
   <Tab title="TypeScript">
@@ -125,16 +125,16 @@ If `POST /2/chat/conversations/{id}/messages` fails because the conversation key
 
 ---
 
-## Start a 1:1 conversation or rotate a key (direct-account sessions)
+## Start a 1:1 conversation or rotate a key
 
 Calling `prepareConversationKeyChange` (or `prepareConversationKeyChangeAsync` in JavaScript and .NET) generates a fresh 32-byte conversation key, encrypts it for every participant, and signs the key change in one call.
 
 <Note>
-Key-change prepares require a direct-account `Chat` session **without** `clientAppId` (such as a user client, a self-hosted server for your own account, or a project-owned bot). Calling `prepareConversationKeyChange` on a connected-app session throws `InvalidInput`.
+Starting in Chat XDK **v0.8.1**, connected-app sessions (`clientAppId` on `setIdentity`) support starting and rotating **non-self 1:1** conversations with `prepareConversationKeyChange` (`prepareConversationKeyChangeAsync` in JS and .NET). The SDK infers which 1:1 participant authorized your app (pass `senderId` only if both participants authorize the same app) and signs the key change as the connected app. Group key rotations and self-DMs still require a direct-account `Chat` session without `clientAppId` (calling `prepareConversationKeyChange` for a group, self-DM, or bare recipient user ID in connected-app mode throws `InvalidInput`).
 </Note>
 
-- **New 1:1 conversation:** Omit `conversationId` if you pass `publicKeys` for both users so the SDK derives the canonical `min:max` ID. If you omit `publicKeys` and use stored keys or `resolvePublicKeys`, pass `conversationId` (`userA:userB`, `userA-userB`, or the recipient's bare user ID).
-- **Key rotation (1:1 or group):** Pass the existing `conversationId`. For a group rotation without explicit `publicKeys`, also pass `memberIds` (including yourself).
+- **New 1:1 conversation:** Pass `conversationId` as a 1:1 pair (`userA:userB` or `userA-userB`) to use stored keys or `resolvePublicKeys`, or pass `publicKeys` for both participants (omitting `conversationId` lets the SDK derive the canonical `min:max` ID). Direct-account sessions also accept a recipient's bare user ID; connected-app sessions require both participant IDs (via a 1:1 `conversationId`, `memberIds`, or `publicKeys`).
+- **Key rotation (1:1 or group):** Pass the existing `conversationId`. For a group rotation (direct-account sessions only) without explicit `publicKeys`, also pass `memberIds` (including yourself).
 
 For non-self 1:1 conversations, the SDK automatically encrypts the conversation key for every valid connected app listed on either participant's public-key record and puts those entries in `connectedAppConversationKeys` and `requestBody`. Group rotations and self-DMs never include connected apps.
 
@@ -144,19 +144,21 @@ If a participant's public-key record contains a broken or invalid connected-app 
 
 Every skipped entry is reported in `prepared.skippedConnectedApps` (`skipped_connected_apps` in Python, Rust, and Ruby, or `SkippedConnectedApps` in Go and C#) with `{ clientAppId, reason }`. This skipping behaves identically whether public keys were passed in, preloaded with `addPublicKeys`, or fetched via `resolvePublicKeys`. Log or monitor skipped entries so broken app registrations surface without disrupting messaging.
 
+The examples below start or rotate a non-self 1:1 conversation on a connected-app session (`appChat` configured with `clientAppId`, Chat XDK **v0.8.1+**), posting `requestBody` with the connected user's OAuth token. Direct-account sessions (without `clientAppId`) use the same call with the account's own OAuth token.
+
 <Tabs>
   <Tab title="TypeScript">
     ```typescript
-    // Direct-account session (no clientAppId) starting or rotating a 1:1.
-    const prep = await chat.prepareConversationKeyChangeAsync({
-      conversationId: `${myUserId}:${recipientId}`,
+    // Connected-app session (clientAppId set) starting or rotating a non-self 1:1.
+    const prep = await appChat.prepareConversationKeyChangeAsync({
+      conversationId: `${peerId}:${connectedUserId}`,
     });
 
     if (prep.skippedConnectedApps?.length) {
       console.warn("Skipped invalid connected apps:", prep.skippedConnectedApps);
     }
 
-    await xApi.post(
+    await xApiAsUser.post(
       `/2/chat/conversations/${prep.restConversationId}/keys`,
       prep.requestBody,
     );
@@ -166,15 +168,15 @@ Every skipped entry is reported in `prepared.skippedConnectedApps` (`skipped_con
     ```python
     from chat_xdk import ConversationKeyChangeParams
 
-    # Direct-account session (no client_app_id) starting or rotating a 1:1.
-    prep = chat.prepare_conversation_key_change(
-        ConversationKeyChangeParams(None, conversation_id=f"{my_user_id}:{recipient_id}")
+    # Connected-app session (client_app_id set) starting or rotating a non-self 1:1.
+    prep = app_chat.prepare_conversation_key_change(
+        ConversationKeyChangeParams(None, conversation_id=f"{peer_id}:{connected_user_id}")
     )
 
     if prep.get("skipped_connected_apps"):
         logger.warning("Skipped invalid connected apps: %s", prep["skipped_connected_apps"])
 
-    api.post(
+    x_api_as_user.post(
         f"/2/chat/conversations/{prep['rest_conversation_id']}/keys",
         prep["request_body"],
     )
@@ -182,9 +184,9 @@ Every skipped entry is reported in `prepared.skippedConnectedApps` (`skipped_con
   </Tab>
   <Tab title="Go">
     ```go
-    // Direct-account session (no ClientAppID) starting or rotating a 1:1.
-    prep, err := chat.PrepareConversationKeyChange(chatxdk.ConversationKeyChangeParams{
-        ConversationID: myUserID + ":" + recipientID,
+    // Connected-app session (ClientAppID set) starting or rotating a non-self 1:1.
+    prep, err := appChat.PrepareConversationKeyChange(chatxdk.ConversationKeyChangeParams{
+        ConversationID: peerID + ":" + connectedUserID,
     })
     if err != nil {
         log.Fatal(err)
@@ -192,22 +194,22 @@ Every skipped entry is reported in `prepared.skippedConnectedApps` (`skipped_con
     if len(prep.SkippedConnectedApps) > 0 {
         log.Printf("skipped invalid connected apps: %+v", prep.SkippedConnectedApps)
     }
-    // POST prep.RequestBody to /2/chat/conversations/{prep.RestConversationID}/keys
+    // POST prep.RequestBody to /2/chat/conversations/{prep.RestConversationID}/keys with the user's OAuth token
     ```
   </Tab>
   <Tab title="Rust">
     ```rust
     use chat_xdk_core::ConversationKeyChangeParams;
 
-    // Direct-account session (no client_app_id) starting or rotating a 1:1.
-    let prep = chat.prepare_conversation_key_change(
+    // Connected-app session (client_app_id set) starting or rotating a non-self 1:1.
+    let prep = app_chat.prepare_conversation_key_change(
         &ConversationKeyChangeParams::new(vec![])
-            .with_conversation_id(format!("{my_user_id}:{recipient_id}")),
+            .with_conversation_id(format!("{peer_id}:{connected_user_id}")),
     )?;
     if !prep.skipped_connected_apps.is_empty() {
         eprintln!("skipped invalid connected apps: {:?}", prep.skipped_connected_apps);
     }
-    // POST prep.request_body to /2/chat/conversations/{prep.rest_conversation_id}/keys
+    // POST prep.request_body to /2/chat/conversations/{prep.rest_conversation_id}/keys with the user's OAuth token
     ```
   </Tab>
 </Tabs>

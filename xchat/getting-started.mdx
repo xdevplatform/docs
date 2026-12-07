@@ -15,7 +15,7 @@ X Chat apps use two pieces together:
 | **X API** | Public keys, conversation keys, messages, and events via the [Python](/xdks/python/overview), [TypeScript](/xdks/typescript/overview), [Java](/xdks/java/overview), [C#](/xdks/csharp/overview), or [Ruby](/xdks/ruby/overview) XDK, or HTTPS with a user access token |
 
 <Tip>
-**Default path for apps acting for a user:** Use **connected-app mode** (Chat XDK **v0.8.0**). Load only the app owner's keys, pass `clientAppId` on `setIdentity`, and post `requestBody` with the connected user's OAuth token. If you instead operate an account you own directly (such as a self-hosted server for your own account, a project-owned bot, or an on-device browser client), see the direct-account alternative in Step 2.
+**Default path for apps acting for a user:** Use **connected-app mode** (Chat XDK **v0.8.1+**). Load only the app owner's keys, pass `clientAppId` on `setIdentity`, and post `requestBody` with the connected user's OAuth token. If you instead operate an account you own directly (such as a self-hosted server for your own account, a project-owned bot, or an on-device browser client), see the direct-account alternative in Step 2.
 </Tip>
 
 <Note>
@@ -40,20 +40,20 @@ X Chat apps use two pieces together:
     # npm install @xdevplatform/chat-xdk juicebox-sdk
     ```
 
-    Install Chat XDK **v0.8.0** or later. The compiled WASM engine ships inside the package, so no build step is needed. Requires Node.js 18+.
+    Install Chat XDK **v0.8.1** or later. The compiled WASM engine ships inside the package, so no build step is needed. Requires Node.js 18+.
   </Tab>
   <Tab title="Python">
     ```bash
     pip install chatxdk xdk
     ```
 
-    The PyPI package is `chatxdk`, and you import it as `chat_xdk`. Install **v0.8.0** or later. Requires Python 3.10+.
+    The PyPI package is `chatxdk`, and you import it as `chat_xdk`. Install **v0.8.1** or later. Requires Python 3.10+.
   </Tab>
   <Tab title="Rust">
     ```toml
     [dependencies]
     # Use default-features = false for ChatCore (key blobs and all crypto).
-    chat-xdk-core = { git = "https://github.com/xdevplatform/chat-xdk", tag = "v0.8.0", default-features = false }
+    chat-xdk-core = { git = "https://github.com/xdevplatform/chat-xdk", tag = "v0.8.1", default-features = false }
     reqwest = { version = "0.12", features = ["blocking", "json"] }
     serde_json = "1"
     base64 = "0.22"
@@ -87,7 +87,7 @@ X Chat apps use two pieces together:
         <dependency>
           <groupId>com.x</groupId>
           <artifactId>chatxdk</artifactId>
-          <version>0.8.0</version>
+          <version>0.8.1</version>
         </dependency>
       </dependencies>
       ```
@@ -99,7 +99,7 @@ X Chat apps use two pieces together:
       }
 
       dependencies {
-          implementation("com.x:chatxdk:0.8.0")
+          implementation("com.x:chatxdk:0.8.1")
       }
       ```
 
@@ -110,7 +110,7 @@ X Chat apps use two pieces together:
       }
 
       dependencies {
-          implementation 'com.x:chatxdk:0.8.0'
+          implementation 'com.x:chatxdk:0.8.1'
       }
       ```
     </CodeGroup>
@@ -178,7 +178,7 @@ Create an API client with your **user** OAuth 2.0 access token:
 
 ### Default: connected-app setup (`clientAppId`)
 
-If your app acts on behalf of a user, use **connected-app mode** (added in Chat XDK **v0.8.0**). Load only the **app owner's** private keys and pass your X Developer App's numeric `clientAppId` from the X Developer Portal on `setIdentity`. The user authorizes your app through OAuth with DM access and never shares their private keys or PIN.
+If your app acts on behalf of a user, use **connected-app mode** (added in Chat XDK **v0.8.0**, with non-self 1:1 conversation key creation and rotation added in **v0.8.1**). Load only the **app owner's** private keys and pass your X Developer App's numeric `clientAppId` from the X Developer Portal on `setIdentity`. The user authorizes your app through OAuth with DM access and never shares their private keys or PIN.
 
 <Tabs>
   <Tab title="TypeScript">
@@ -340,7 +340,7 @@ For the full connected-app walkthrough (including how `clientAppId` infers the c
 
 ### Alternative: hold an account's own keys (no `clientAppId`)
 
-Choose this alternative when you directly own and operate the account itself (a self-hosted server for your own account, a project-owned bot, an on-device browser client, or operations outside connected-app 1:1 scope such as groups and key-change prepares). Omit `clientAppId` on `setIdentity`:
+Choose this alternative when you directly own and operate the account itself (a self-hosted server for your own account, a project-owned bot, an on-device browser client, or operations outside connected-app 1:1 scope such as groups, self-DMs, message deletes, and conversation settings). Omit `clientAppId` on `setIdentity`:
 
 - **Key blob (servers and bots):** call `importKeys` with the blob produced by `exportKeys` and its registered `public_key_version`.
 - **Secure key backup (on-device clients):** construct the SDK with `juicebox_config` from your public-key record, then call `unlock` with your passcode.
@@ -557,7 +557,7 @@ Call **`prepare_conversation_key_change`** with every participant's identity pub
 The response returns the canonical conversation id (`data.conversation_id`: the hyphen-joined pair for a 1:1, or the g-prefixed id for a group) and the key change's `data.sequence_id`. Use that returned id for subsequent requests instead of reconstructing it client-side. The same call also **rotates** keys later: pass the existing conversation id to `prepare_conversation_key_change` and POST with the newer key version. Rotate when you suspect the conversation key was exposed. Rotation protects **future** messages only; messages encrypted under earlier key versions stay readable to anyone who holds those versions.
 
 <Note>
-Every send and prepare result also includes `requestBody` (ready-to-post `snake_case` JSON) and `restConversationId` (hyphenated for URL paths), so you can post `prepared.requestBody` directly to `/2/chat/conversations/${prepared.restConversationId}/keys` instead of mapping fields by hand. See [Posting results to the API](/xchat/chat-xdk/posting-to-the-api).
+Every send and prepare result also includes `requestBody` (ready-to-post `snake_case` JSON) and `restConversationId` (hyphenated for URL paths), so you can post `prepared.requestBody` directly to `/2/chat/conversations/${prepared.restConversationId}/keys` instead of mapping fields by hand. Starting in Chat XDK **v0.8.1**, connected-app sessions (`appChat` with `clientAppId` and `resolvePublicKeys`) can also start or rotate non-self 1:1 conversations directly by calling `appChat.prepareConversationKeyChangeAsync({ conversationId: peerId + ":" + connectedUserId })` and posting `prepared.requestBody` with the connected user's OAuth token. See [Connected apps](/xchat/chat-xdk/connected-apps) and [Posting results to the API](/xchat/chat-xdk/posting-to-the-api).
 </Note>
 
 <Warning>
