@@ -7,6 +7,118 @@ keywords: ["changelog", "API updates", "release notes", "what's new", "API chang
 
 To subscribe to updates, please [**“Turn on notifications”**](https://help.x.com/en/managing-your-account/notifications-on-mobile-devices#:~:text=In%20the%20top%20menu,%20you,you%20would%20like%20to%20receive) for [**@API**](https://x.com/api). You can also follow this changelog in your feed reader via the [**RSS feed**](https://docs.x.com/changelog/rss.xml).
 
+<Update label="Dec 4, 2026" description="SDKs">
+  ### Send-side CTA buttons (`ctas`) in Chat XDK (`v0.7.13`)
+
+  All **Chat XDK** bindings (Rust, Python, JavaScript/WASM, Go, .NET, JVM, Ruby, and the C ABI) now support sending web-URL call-to-action buttons (`ctas`) on regular encrypted messages and replies via `encrypt_message` and `encrypt_reply`:
+
+  - **Typed `CallToAction` buttons:** Pass `ctas` as a list of `{ label, url }` objects matching decrypted `content.ctas` (and typing `TextContent.CTAs` in Go and `MessageContent.ctas` in TypeScript), so received CTAs can be round-tripped unchanged.
+  - **Input validation:** Entries with missing, empty, or whitespace-only `label` or `url` fail with `InvalidInput`; omitting `ctas` or passing an empty list omits the field on the wire.
+
+  See [Chat XDK: Sending and receiving](/xchat/chat-xdk/sending-and-receiving) and [Migrate from Legacy DMs](/xchat/migrate-from-legacy-dms).
+</Update>
+
+<Update label="Dec 4, 2026" description="X API v2">
+  ### Strict `x-api-minor-version` validation and supported-version hints
+
+  Requests that send an invalid or unsupported `x-api-minor-version` header now fail fast with `400 Bad Request` (`application/problem+json`) instead of silently falling back to the default minor version:
+
+  - **Malformed headers:** Non-integer or non-positive values return a clear `400 Invalid Request` explaining the expected positive integer format.
+  - **Unsupported minor versions:** Out-of-range minor versions return `400 Invalid Request` listing the currently supported v2 minor version range and live default (for example, `Supported versions for v2: 2.166-2.175 (live default: 2.175)`).
+  - **Response header:** Every v2 response continues to return the active `<major>.<minor>` version in the `api-version` response header.
+
+  See [Minor version headers](/x-api/fundamentals/versioning#minor-version-headers-api-version-and-x-api-minor-version).
+</Update>
+
+<Update label="Dec 4, 2026" description="SDKs">
+  ### Structured RFC 7807 errors, `x-request-id`, and `x-api-minor-version` across all 5 official XDKs
+
+  All five official XDKs (**Python**, **TypeScript**, **Java**, **C#**, and **Ruby**) now expose first-class correlation, retry, and structured error properties on `ApiError` / `XApiException` alongside client-level API minor version pinning:
+
+  - **Correlation & retry metadata:** `request_id` / `requestId` (`x-request-id`, also appended to exception messages), `retry_after` / `retryAfter` (`retry-after` header with JSON body fallback), and `api_version` / `apiVersion` (`api-version`).
+  - **Structured `403`, `402`, and `429` fields:** Typed accessors for `error_type`, `title`, `detail`, `missing_scopes`, `provided_auth_type`, `supported_auth_types`, `used`, `cap`, `billing_url`, `limit_scope`, `limit_window`, `limit`, `remaining`, and `reset`.
+  - **Backwards-compatible Python `ApiError`:** `xdk.ApiError` subclasses `requests.HTTPError`, so existing `except requests.HTTPError:` handlers keep working unchanged.
+  - **Client-level `x-api-minor-version` pinning:** Pass `api_minor_version` (Python/Ruby) or `apiMinorVersion` / `ApiMinorVersion` (TypeScript/Java/C#) when constructing a client.
+
+  See [Versioning](/x-api/fundamentals/versioning#pinning-in-official-xdks) and [Response Codes & Errors](/x-api/fundamentals/response-codes-and-errors#error-types).
+</Update>
+
+<Update label="Dec 3, 2026" description="SDKs">
+  ### .NET Framework 4.7.2+ support for C# XDK (`XDevPlatform.Xdk` `0.4.0`)
+
+  The official **C# / .NET XDK** ([`XDevPlatform.Xdk`](https://www.nuget.org/packages/XDevPlatform.Xdk/0.4.0) `0.4.0`) now multi-targets `netstandard2.0` alongside `net8.0`, enabling **.NET Framework 4.7.2+** applications to call the X API v2 (including `/2/chat/*`, OAuth 1.0a, OAuth 2.0 PKCE, pagination, and real-time streaming) with zero public API changes:
+
+  - **Zero external dependencies on `.NET 8+`:** `net8.0` keeps its zero-dependency layout; `netstandard2.0` adds Microsoft's `System.Text.Json` (`8.0.5`), `Microsoft.Bcl.AsyncInterfaces` (`8.0.0`), and `System.Threading.Tasks.Extensions` (`4.5.4`).
+  - **Full streaming & auth parity on `.NET Framework 4.7.2`:** Supports `OAuth1`, `OAuth2Pkce`, `Paginator<T>`, and chunked `EventStream<T>` with keep-alive callbacks and `IdleTimeout` recovery. On older Windows hosts, enable TLS 1.2 at startup with `ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;`.
+
+  Install with `dotnet add package XDevPlatform.Xdk --version 0.4.0`. See [C# / .NET XDK](/xdks/csharp/overview).
+</Update>
+
+<Update label="Dec 3, 2026" description="SDKs">
+  ### Linux ARM64 (glibc and musl) support for Go Chat XDK (`go/chatxdk` `v0.7.12`)
+
+  The official **Go Chat XDK** (`github.com/xdevplatform/chat-xdk/go/chatxdk` `v0.7.12`) now ships prebuilt static libraries for **Linux ARM64 (`aarch64`)** alongside macOS (`arm64`, `amd64`) and Linux `amd64`:
+
+  - **glibc (`linux/arm64`):** Linked automatically by default (`go build ./...`).
+  - **musl / Alpine (`linux/arm64`):** Selected with `-tags musl` (`CGO_ENABLED=1 go build -tags musl ./...`).
+  - **Full server-side parity:** Supports Juicebox PIN unlock, key blob `ExportKeys` / `ImportKeys`, conversation-key handling, message/file encryption and decryption, and cross-architecture/cross-edition interoperability with `amd64`, Python, and Node WASM.
+
+  See [Chat XDK](/xchat/chat-xdk/overview), [Migrate from Legacy DMs](/xchat/migrate-from-legacy-dms), and [`go/chatxdk`](https://github.com/xdevplatform/chat-xdk/tree/main/go/chatxdk).
+</Update>
+
+<Update label="Dec 3, 2026" description="SDKs">
+  ### .NET Framework 4.7.2+ support for Chat XDK (`XDevPlatform.ChatXdk` `0.7.11`)
+
+  The official **.NET Chat XDK** ([`XDevPlatform.ChatXdk`](https://www.nuget.org/packages/XDevPlatform.ChatXdk/0.7.11) `0.7.11`) now multi-targets `netstandard2.0` alongside `net8.0`, enabling **.NET Framework 4.7.2+** applications to encrypt/decrypt X Chat messages and media, manage public keys, and unlock keys with a PIN with no public API changes:
+
+  - **Zero breaking changes on `.NET 8+`:** `net8.0` keeps its native zero-dependency package layout; `netstandard2.0` adds `System.Text.Json` (`8.0.5`) and `System.Memory` (`4.5.5`).
+  - **Windows `x64` and `x86` bundling:** Ships both `win-x64` and `win-x86` `chat_xdk_ffi.dll` binaries with MSBuild `.targets` (`build/net472/` and `buildTransitive/net472/`) and automatic architecture-aware loading for `PackageReference`, `packages.config`, `AnyCPU` (with or without **Prefer 32-bit**), and IIS/ASP.NET deployments.
+  - **`.NET Framework 4.7.2` requirements:** Set `<LangVersion>11</LangVersion>` (or `latest`), ensure TLS 1.2 is enabled (`ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;`) on older Windows hosts, and install the matching Microsoft Visual C++ 2015–2022 Redistributable. See [Chat XDK](/xchat/chat-xdk/overview) and [`examples/dotnet/ChatBot.Net472`](https://github.com/xdevplatform/chat-xdk/tree/main/examples/dotnet/ChatBot.Net472).
+</Update>
+
+<Update label="Dec 3, 2026" description="SDKs">
+  ### Official Ruby XDK (`xdk`) and Ruby Chat XDK (`chat_xdk`)
+
+  Both official **Ruby** libraries (Ruby 3.0+) are now live on RubyGems:
+
+  - **Ruby XDK ([`xdk`](https://rubygems.org/gems/xdk) `0.1.0`):** Official X API v2 client with zero runtime dependencies (stdlib `net/http`), full v2 resource coverage (including `/2/chat/*`), Bearer Token / OAuth 2.0 PKCE / OAuth 1.0a authentication, lazy `Enumerator` pagination, and real-time streaming with keep-alive callbacks and idle-timeout recovery. See [Ruby XDK](/xdks/ruby/overview) and [xdevplatform/xdk-ruby](https://github.com/xdevplatform/xdk-ruby).
+  - **Ruby Chat XDK ([`chat_xdk`](https://rubygems.org/gems/chat_xdk) `0.7.10`):** End-to-end encryption SDK for X Chat DMs bundling `libchat_xdk_ffi` for macOS (`arm64-darwin`, `x86_64-darwin`), Linux (`x86_64-linux`, `aarch64-linux`), and Windows (`x64-mingw-ucrt`). See [Chat XDK](/xchat/chat-xdk/overview) and [`chat-xdk/examples/ruby`](https://github.com/xdevplatform/chat-xdk/tree/main/examples/ruby).
+
+  Install both with `gem install xdk chat_xdk`.
+</Update>
+
+<Update label="Dec 2, 2026" description="SDKs">
+  ### Java 8+ support for Chat XDK (`com.x:chatxdk`) and Java XDK (`com.x:xdk`)
+
+  Both official Java libraries on Maven Central now target **Java 8+** (previously Java 17+):
+
+  - **Chat XDK (`com.x:chatxdk:0.7.8`):** Lowered minimum JVM version to Java 8 with no public API changes, bundling native libraries for macOS (`arm64`, `x64`), Linux (`x64`, `arm64`), and Windows (`x64`). See [Chat XDK](/xchat/chat-xdk/overview).
+  - **Java XDK (`com.x:xdk:0.4.0`):** Lowered minimum JVM version to Java 8 with an Apache HttpClient 5 default transport supporting full streaming and idle-timeout recovery on Java 8+. See [Java XDK](/xdks/java/overview).
+</Update>
+
+<Update label="Dec 2, 2026" description="X API v2">
+  ### Structured error fields on `403`, `402`, and usage-cap `429` responses
+
+  X API v2 auth, billing, and usage-cap errors now include machine-readable RFC 7807 extension fields alongside existing `type`, `title`, `detail`, and `status` fields so clients and SDKs can handle failures programmatically without parsing error text:
+
+  - **`403 Missing OAuth2 Scopes` (`.../missing-scopes`):** Includes `"missing_scopes": [...]` listing each scope required by the endpoint that is absent from the token.
+  - **`403 Unsupported Authentication` (`.../unsupported-authentication`):** Includes `"provided_auth_type"` and `"supported_auth_types": [...]`.
+  - **`429 Usage Capped` (`.../usage-capped`):** Includes `"used"` and `"cap"` counts alongside an enriched `detail` message.
+  - **`402 Payment Required` (`.../credits-depleted`):** Includes `"billing_url": "https://console.x.com"`.
+
+  No request changes are needed. See [Response Codes & Errors](/x-api/fundamentals/response-codes-and-errors#error-types).
+</Update>
+
+<Update label="Dec 2, 2026" description="Developer Console">
+  ### Spend pace forecasting and credit runway guardrails
+
+  The [Developer Console](https://console.x.com) Credits page now surfaces live spend-pace forecasting and low-runway warnings for Pay-Per-Use accounts:
+
+  - **Daily burn rate and cycle projection:** Once at least 24 hours have elapsed in your current billing cycle, the Spend cap section shows your daily pace and projected end-of-cycle spend (including when no spend cap is set).
+  - **Early spend-cap warning:** When your current pace is projected to exceed your billing-cycle spend cap before the cycle ends, an amber notice highlights the estimated date you will reach the cap.
+  - **Credit runway guardrail:** When auto-recharge is inactive and your remaining balance covers 14 days or fewer at your current burn rate, a warning badge appears beneath your remaining balance.
+</Update>
+
 <Update label="Dec 1, 2026" description="X API v2">
   ### `x-request-id`, `Retry-After`, and actionable `429` error details
 

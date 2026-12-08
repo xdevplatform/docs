@@ -95,6 +95,8 @@ String together multiple operators using these tools:
 | **NOT** (dash) | Exclude Posts matching this condition | `cat #meme -grumpy` matches Posts with "cat" and #meme but NOT "grumpy" |
 | **Grouping** (parentheses) | Group operators together | `(grumpy cat) OR (#meme has:images)` matches either group |
 
+When a query combines AND and OR, use parentheses. Without them, `OR` is applied before AND. See [Order of operations](#order-of-operations).
+
 <Note>
 **A note on negations**
 
@@ -107,27 +109,64 @@ String together multiple operators using these tools:
 
 ## Order of operations
 
-When combining AND and OR:
+When a query combines AND (a space) and `OR` without parentheses, it is evaluated in this order:
 
-1. Operators connected by AND logic are combined first
-2. Then, operators connected with OR logic are applied
+1. A dash (`-`) negates only the operator directly after it
+2. `OR` is applied next. It joins only the operator or group directly on each side of it
+3. AND (a space) is applied last, between the results
+
+A quoted phrase such as `"grumpy cat"` counts as one operator. So does a group in parentheses.
 
 **Examples:**
 
 | Query | Evaluated as |
 | :--- | :--- |
-| `apple OR iphone ipad` | `apple OR (iphone ipad)` |
-| `ipad iphone OR android` | `(iphone ipad) OR android` |
+| `apple OR iphone ipad` | `(apple OR iphone) ipad` |
+| `ipad iphone OR android` | `ipad (iphone OR android)` |
+| `cat OR dog -is:retweet` | `(cat OR dog) -is:retweet` |
+| `"grumpy cat" OR #meme has:images` | `("grumpy cat" OR #meme) has:images` |
+| `#caturday OR grumpy cat OR #kittens` | `(#caturday OR grumpy) (cat OR #kittens)` |
 
-To eliminate uncertainty, use parentheses:
+In the last example, `grumpy cat` is not one alternative. `OR` joins `#caturday` with `grumpy`, and `cat` with `#kittens`, so a Post must match one term from each pair. To use several words as one alternative, group them with parentheses:
+
+```
+#caturday OR (grumpy cat) OR #kittens
+```
+
+### Use parentheses when you combine AND and OR
+
+Group every set of operators that must match together. A query with explicit groups is always evaluated as written, and it is easier to read:
 
 ```
 (apple OR iphone) ipad
 ```
 
 ```
-iphone (ipad OR android)
+apple OR (iphone ipad)
 ```
+
+### Change on December 4, 2026
+
+<Warning>
+Before December 4, 2026, recent search, full-archive search, and Post counts applied AND before `OR`. They now apply `OR` before AND, as described above.
+
+A query that combines AND and `OR` without parentheses can return different Posts than it did before that date. Queries that use only AND, queries that use only `OR`, and queries that have parentheses around every group are not affected.
+</Warning>
+
+| Query | Evaluated as, before December 4, 2026 | Evaluated as, now |
+| :--- | :--- | :--- |
+| `apple OR iphone ipad` | `apple OR (iphone ipad)` | `(apple OR iphone) ipad` |
+| `ipad iphone OR android` | `(ipad iphone) OR android` | `ipad (iphone OR android)` |
+| `cat OR dog -is:retweet` | `cat OR (dog -is:retweet)` | `(cat OR dog) -is:retweet` |
+| `#caturday OR grumpy cat OR #kittens` | `#caturday OR (grumpy cat) OR #kittens` | `(#caturday OR grumpy) (cat OR #kittens)` |
+
+To get the earlier results, add the parentheses shown in the middle column to your query.
+
+<Note>
+**Filtered stream behaves differently**
+
+[Filtered stream rules](/x-api/posts/filtered-stream/integrate/build-a-rule#order-of-operations) apply AND before `OR`. If you use the same rule and query in both products, use parentheses so that both evaluate it the same way.
+</Note>
 
 ---
 
@@ -147,9 +186,9 @@ When [building filtered stream rules](/x-api/posts/filtered-stream/integrate/bui
 
 ## Long posts
 
-Search queries are matched against a Post's `text` field. For long posts (more than 280 characters), `text` contains only the first ~280 characters, so keywords, phrases, hashtags, and other text that appear only after that point are not matched.
+Recent search, full-archive search, and Post counts match long posts (more than 280 characters) on their full text, not only the first ~280 characters. Repost matching is the exception: a Repost is matched on its own shortened `RT @user:` text, so words that appear only further into the original Post do not match the Repost. To match on that text, query for the original Post instead.
 
-To get the full text of a long post in the response, request `tweet.fields=note_tweet`. The full text is returned in `note_tweet.text`, but it is not used for matching.
+In the response, the top-level `text` field of a long post is still shortened. To get the full text, request `tweet.fields=note_tweet`. The full text is returned in `note_tweet.text`.
 
 ---
 

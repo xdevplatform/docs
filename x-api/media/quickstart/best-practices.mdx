@@ -10,7 +10,7 @@ There are a few important concepts to understand when using the media upload end
 
 ## Keep in mind
 
-- You may attach up to 4 photos, 1 animated GIF or 1 video in a Post.
+- You may attach up to 20 photos, 1 animated GIF or 1 video in a Post.
 - Upload limits and Post-create limits are **separately enforced**. A `media_id` that finalized successfully can still be rejected by [`POST /2/tweets`](/x-api/posts/create-post).
 - Limits follow the **authenticated user** (X Premium / verified status), not your developer API plan.
 - The image passed should be the raw binary of the image or binary base64 encoded, no need to otherwise encode or escape the contents as long as the Content-Type is set appropriately (when in doubt: `application/octet-stream`).
@@ -47,8 +47,9 @@ These limits are enforced first by the upload endpoints, then again when you att
 | Media | Category | Max duration | Max file size |
 | :--- | :--- | :--- | :--- |
 | Image | `tweet_image`, `dm_image` | — | 5 MB |
-| Animated GIF | `tweet_gif`, `dm_gif` | — | 15 MB |
-| Video on a Post | `tweet_video`, `amplify_video` | 0.5 seconds–20 minutes | 8 GB |
+| Animated GIF | `tweet_gif`, `dm_gif` | — | 15 MB chunked (5 MB simple upload for `tweet_gif`) |
+| Subtitles | `subtitles` | — | 1 MB (SRT only, 1 MB max segment) |
+| Video on a Post | `tweet_video`, `amplify_video` | 0.5 seconds–20 minutes | 512 MB |
 | Video in a DM | `dm_video` | 0.5–140 seconds | 512 MB |
 
 ### X Premium / verified accounts
@@ -56,11 +57,12 @@ These limits are enforced first by the upload endpoints, then again when you att
 | Media | Category | Max duration | Max file size |
 | :--- | :--- | :--- | :--- |
 | Image | `tweet_image`, `dm_image` | — | 5 MB |
-| Animated GIF | `tweet_gif`, `dm_gif` | — | 15 MB |
-| Video on a Post | `tweet_video`, `amplify_video` | 0.5 seconds–125 minutes | 16 GB |
+| Animated GIF | `tweet_gif`, `dm_gif` | — | 15 MB chunked (5 MB simple upload for `tweet_gif`) |
+| Subtitles | `subtitles` | — | 1 MB (SRT only, 1 MB max segment) |
+| Video on a Post | `tweet_video`, `amplify_video` | 0.5 seconds–6 hours | 16 GB |
 | Video in a DM | `dm_video` | 0.5 seconds–10 minutes | 1 GB |
 
-Post-video caps match the X app. `POST /2/media/upload/initialize` accepts `total_bytes` up to 16 GB.
+Post-video caps match the X app. `POST /2/media/upload/initialize` accepts `total_bytes` up to 16 GB. Chunked upload sessions accept up to 10,000 segments (`segment_index` `0` through `9999`), up to 8 MB per segment (1 MB for `subtitles`).
 
 ### Posting errors
 
@@ -70,7 +72,7 @@ When [`POST /2/tweets`](/x-api/posts/create-post) rejects a video for duration, 
 This user is not allowed to post a video longer than N minutes.
 ```
 
-`N` is the posting user's cap for that media (20 minutes by default, 125 minutes for Premium / verified Post video). Handle this error even after a successful finalize.
+`N` is the posting user's cap for that media (20 minutes by default, 361 minutes / 6 hours for Premium / verified Post video). Handle this error even after a successful finalize.
 
 ## Image specifications and recommendations
 
@@ -78,7 +80,7 @@ Image files must meet all of the following criteria:
 
 - **Supported image media types**: `JPG`, `PNG`, `GIF`, `WEBP`
 - **Image size**: `<= 5 MB`
-- **Animated GIF size**: `<= 15 MB`
+- **Animated GIF size**: `<= 15 MB` with chunked upload (`<= 5 MB` with simple `POST /2/media/upload` for `tweet_gif`)
 
 ## Animated GIF recommendations
 
@@ -109,8 +111,8 @@ Use the [chunked upload](/x-api/media/quickstart/media-upload-chunked) flow for 
 
 - **Frame rate**: must be `60 FPS` or less
 - **Dimensions**: must be between `32x32` and `1280x1024`
-- **File size**: see [size and duration limits](#size-and-duration-limits) (8 GB default for Post video; 16 GB for Premium / verified)
-- **Duration**: must be at least `0.5 seconds`. Maximum depends on the authenticated user's Premium / verified status and `media_category` — 20 minutes by default for Post video (`tweet_video` / `amplify_video`), 125 minutes for Premium / verified Post video. DM video remains 140 seconds default / 10 minutes Premium.
+- **File size**: see [size and duration limits](#size-and-duration-limits) (512 MB default for Post video; 16 GB for Premium / verified)
+- **Duration**: must be at least `0.5 seconds`. Maximum depends on the authenticated user's Premium / verified status and `media_category` — 20 minutes by default for Post video (`tweet_video` / `amplify_video`), 6 hours for Premium / verified Post video. DM video remains 140 seconds default / 10 minutes Premium.
 - **Aspect ratio**: must be between `1:3` and `3:1`
 - **[Pixel aspect ratio](https://en.wikipedia.org/wiki/Pixel_aspect_ratio)**: must have `1:1`
 - **Pixel format**: Only [YUV](https://en.wikipedia.org/wiki/YUV) 4:2:0 is supported
