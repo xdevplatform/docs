@@ -267,7 +267,7 @@ If your app acts on behalf of users, use **[connected apps](/xchat/chat-xdk/conn
       </Step>
 
       <Step title="Store keys in your own secret store">
-        Use a server binding (`@xdevplatform/chat-xdk-server`, Python, Ruby, Go, .NET, JVM, or Rust) on your own infrastructure, store the `exportKeys()` blob in KMS, HSM, or a secret manager (one secret per account keyed by `user_id` and `public_key_version`), and discard any PIN immediately after a one-time unlock. Never auto-retry a wrong PIN because secure key backup enforces a small, non-renewable wrong-guess budget (`juicebox_config.max_guess_count`) and an edge rate limit of about 30 unlocks per minute per IP.
+        Use a server binding (`@xdevplatform/chat-xdk-server`, Python, Ruby, Go, .NET, JVM, or Rust) on your own infrastructure, store the `exportKeys()` blob in KMS, HSM, or a secret manager (one secret per account keyed by `user_id` and `public_key_version`), and discard any PIN immediately after a one-time unlock. Never auto-retry a wrong PIN because secure key backup enforces a small, non-renewable wrong-guess budget (`juicebox_config.max_guess_count`). Backup operations are also rate limited separately from X API limits, so unlock once per account and reuse the session.
       </Step>
     </Steps>
   </Tab>
@@ -347,7 +347,7 @@ If your app acts on behalf of users, use **[connected apps](/xchat/chat-xdk/conn
 
     **Message requests (non-followers)**
 
-    - First messages from non-followers land in `GET /2/chat/message_requests` (fixed limit: **75 req / 15 min**), not `/2/chat/conversations`.
+    - First messages from non-followers land in `GET /2/chat/message_requests`, not `/2/chat/conversations`. It allows at most **75 requests per 15 minutes** for each user on each app, whatever your access package allows. Your access package can set a lower limit; the lower of the two applies. Honor `retry-after` on a `429`.
     - Calling `GET /2/chat/message_requests/{id}` has a side effect — it marks messages delivered (like opening the request in the X app).
     - **Replying does not accept a request** — call `POST /2/chat/message_requests/{id}/accept`.
   </Tab>
@@ -355,7 +355,7 @@ If your app acts on behalf of users, use **[connected apps](/xchat/chat-xdk/conn
   <Tab title="Rate limits, SDK & spec caveats">
     | Topic | Detail |
     |:------|:-------|
-    | **Rate limits & headers** | Limits are set per access package, per user and per app, across 15-minute (`x-rate-limit-*`) and 24-hour (`x-user-limit-24hour-*`, `x-app-limit-24hour-*`) windows; `429` includes `retry-after`. Public-key registration has a low daily limit — never register per session. |
+    | **Rate limits & headers** | Limits are set per access package, per user and per app, across 15-minute (`x-rate-limit-*`) and 24-hour (`x-user-limit-24hour-*`, `x-app-limit-24hour-*`) windows; `429` includes `retry-after`. Public-key registration is rate limited per X account (plus a platform-wide limit): register once per account, never per session, and don't retry a `429` in a loop. |
     | **Pagination** | `GET /2/chat/conversations` supports `max_results` up to 1,000, but use `25–100` to avoid `503` timeouts. Keep filters identical when passing `pagination_token` (changing filters returns `400`), keep paging while `has_more` is `true` even on short or empty pages, and stop if a `next_token` repeats. `GET …/events` defaults to `max_results=10` (max 100). |
     | **SDK & wire details** | Entity offsets use **UTF-8 byte offsets** (not UTF-16). `group_name` and `group_description` are ciphertext — decrypt with the conversation key. JavaScript returns camelCase enums (`"message"`), while Python and native bindings return PascalCase (`"Message"`, `"KeyChange"`). Allowlist outbound anonymous `GET https://api.x.com/2/chat/features` so the Chat XDK selects v1 encryption instead of falling back to v0. |
     | **`POST …/read` caveat** | Unsupported fields such as `seen_until_sequence_id` are silently ignored. Send an empty body to mark read up to newest, or pass `action_signatures` from `prepare_mark_conversation_read` to target a specific event. |
