@@ -553,7 +553,6 @@
         "security": [
           {
             "OAuth2UserToken": [
-              "like.read",
               "tweet.read"
             ]
           },
@@ -5467,7 +5466,7 @@
           "Chat"
         ],
         "summary": "Add Conversation Keys",
-        "description": "Adds (initializes or rotates) the encryption keys for a Chat conversation. Call this before sending messages in a new 1:1 conversation, and again with a newer key version to rotate the conversation key. For 1:1 conversations, provide the recipient's user ID as the conversation id; the server constructs the canonical conversation ID from the authenticated user and recipient. The request body must contain the conversation key version and participant keys (the conversation key encrypted for each participant using their public key).",
+        "description": "Adds (initializes or rotates) the encryption keys for a Chat conversation. Call this before sending messages in a new 1:1 conversation, and again with a newer key version to rotate the conversation key. For 1:1 conversations, provide the recipient's user ID as the conversation id; the server constructs the canonical conversation ID from the authenticated user and recipient. The request body must contain the conversation key version and participant keys (the conversation key encrypted for each participant using their public key). For 1:1 non-self conversations, a connected app signing on behalf of the user supplies action_signatures[].message_event_signature.third_party_app_signature with all top-level signature fields omitted.",
         "externalDocs": {
           "url": "https://developer.x.com/"
         },
@@ -6142,7 +6141,7 @@
           "Chat"
         ],
         "summary": "Mark Conversation as Read",
-        "description": "Marks a specific Chat conversation as read on behalf of the authenticated user. For 1:1 conversations, provide the recipient's user ID; the server constructs the canonical conversation ID from the authenticated user and recipient. Without action_signatures the conversation is marked read up to its newest event and the read receipt is unsigned. With one action signature over a MarkConversationReadEvent, the server sends that signed read receipt, marking the conversation read up to the event it names.",
+        "description": "Marks a specific Chat conversation as read on behalf of the authenticated user. For 1:1 conversations, provide the recipient's user ID; the server constructs the canonical conversation ID from the authenticated user and recipient. Without action_signatures the conversation is marked read up to its newest event and the read receipt is unsigned. With one action signature over a MarkConversationReadEvent, the server sends that signed read receipt, marking the conversation read up to the event it names. For 1:1 non-self conversations, a connected app signing on behalf of the user supplies message_event_signature.third_party_app_signature with all top-level signature fields omitted.",
         "externalDocs": {
           "url": "https://developer.x.com/"
         },
@@ -19019,7 +19018,7 @@
           "Users"
         ],
         "summary": "Get Bookmark Folders",
-        "description": "Retrieves a list of Bookmark folders created by the authenticated user.",
+        "description": "Retrieves a list of Bookmark folders created by the authenticated user. To get the next page, send `meta.next_token` as `pagination_token`; the last page has no `next_token`. A page currently holds at most 20 folders, even when `max_results` is higher.",
         "operationId": "getUsersBookmarkFolders",
         "parameters": [
           {
@@ -19035,6 +19034,7 @@
           {
             "name": "max_results",
             "in": "query",
+            "description": "The most results to return in a page. A page currently holds at most 20.",
             "required": false,
             "schema": {
               "type": "integer",
@@ -19047,7 +19047,7 @@
           {
             "name": "pagination_token",
             "in": "query",
-            "description": "A base32hex-encoded pagination token.",
+            "description": "`meta.next_token` from the previous page. A 64-bit signed integer.",
             "required": false,
             "schema": {
               "type": "string",
@@ -19168,7 +19168,7 @@
           "Users"
         ],
         "summary": "Get Bookmarks by Folder ID",
-        "description": "Retrieves Posts in a specific Bookmark folder by its ID for the authenticated user.",
+        "description": "Retrieves Posts in a specific Bookmark folder by its ID for the authenticated user. To get the next page, send `meta.next_token` as `pagination_token`, and keep paging until a response has no `next_token`; that last response can be empty. A page currently holds at most 20 Posts, even when `max_results` is higher.",
         "operationId": "getUsersBookmarksByFolderId",
         "parameters": [
           {
@@ -19194,6 +19194,7 @@
           {
             "name": "max_results",
             "in": "query",
+            "description": "The most results to return in a page. A page currently holds at most 20.",
             "required": false,
             "schema": {
               "type": "integer",
@@ -19206,10 +19207,11 @@
           {
             "name": "pagination_token",
             "in": "query",
-            "description": "A base32hex-encoded pagination token.",
+            "description": "`meta.next_token` from the previous page. A 64-bit signed integer.",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "minLength": 1
             },
             "style": "form"
           }
@@ -23375,12 +23377,31 @@
         "type": "object",
         "properties": {
           "data": {
-            "$ref": "#/components/schemas/Post"
+            "$ref": "#/components/schemas/AddChatGroupMembersResponseData"
           },
           "errors": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "AddChatGroupMembersResponseData": {
+        "type": "object",
+        "required": [
+          "current_member_ids"
+        ],
+        "properties": {
+          "conversation_key_change_sequence_id": {
+            "type": "string",
+            "description": "Sequence ID of the conversation key change."
+          },
+          "current_member_ids": {
+            "type": "array",
+            "description": "User IDs of the current members of the group conversation.",
+            "items": {
+              "type": "string"
             }
           }
         }
@@ -23443,7 +23464,7 @@
             "pattern": "^[A-Za-z0-9+/=_-]+$"
           },
           "message_event_signature": {
-            "description": "Message event signature supplied with an action signature.",
+            "description": "Message event signature supplied with an action signature. Provide either the top-level signature fields (`signature`, `public_key_version`, `signature_version`) or `third_party_app_signature` alone with all top-level signature fields omitted.",
             "$ref": "#/components/schemas/AddConversationKeysActionSignaturesMessageEventSignature"
           },
           "message_id": {
@@ -23459,11 +23480,6 @@
       },
       "AddConversationKeysActionSignaturesMessageEventSignature": {
         "type": "object",
-        "required": [
-          "signature",
-          "public_key_version",
-          "signature_version"
-        ],
         "properties": {
           "message_signing_key_info_list": {
             "type": "array",
@@ -23491,6 +23507,10 @@
           "signing_public_key": {
             "type": "string",
             "description": "The public key used for signing."
+          },
+          "third_party_app_signature": {
+            "description": "Signature produced by a connected app signing on behalf of the user in a 1:1 non-self conversation. When present, all top-level signature fields (`signature`, `public_key_version`, `signature_version`, `signing_public_key`) must be omitted.",
+            "$ref": "#/components/schemas/AddConversationKeysActionSignaturesMessageEventSignatureThirdPartyAppSignature"
           }
         }
       },
@@ -23508,6 +23528,42 @@
           "signing_public_key": {
             "type": "string",
             "description": "The signing public key."
+          }
+        }
+      },
+      "AddConversationKeysActionSignaturesMessageEventSignatureThirdPartyAppSignature": {
+        "type": "object",
+        "required": [
+          "signature",
+          "public_key_version",
+          "signature_version"
+        ],
+        "properties": {
+          "client_application_id": {
+            "type": "string",
+            "description": "Optional client application ID of the connected app; when provided, it must match the calling app.",
+            "pattern": "^[0-9]{1,19}$"
+          },
+          "owner_user_id": {
+            "type": "string",
+            "description": "Optional user ID of the account that owns the connected app; when provided, it must match the app owner.",
+            "pattern": "^[0-9]{1,19}$"
+          },
+          "public_key_version": {
+            "type": "string",
+            "description": "The version of the connected app's public key used for signing.",
+            "pattern": "^[0-9]+$"
+          },
+          "signature": {
+            "type": "string",
+            "description": "Base64-encoded signature produced by the connected app.",
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9+/=_-]+$"
+          },
+          "signature_version": {
+            "type": "string",
+            "description": "The version of the signature algorithm.",
+            "pattern": "^[0-9]+$"
           }
         }
       },
@@ -25509,7 +25565,7 @@
           },
           "message_event_signature": {
             "type": "object",
-            "description": "Usually present on encrypted events; unencrypted events have none. Treat an encrypted event without one as unverified."
+            "description": "Usually present on encrypted events and signed read receipts; unencrypted events have none. Includes `third_party_app_signature` when signed by a connected app. Treat an encrypted event without one as unverified."
           },
           "previous_id": {
             "type": "string"
@@ -35193,6 +35249,20 @@
             "items": {
               "$ref": "#/components/schemas/Problem"
             }
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "next_token": {
+                "type": "string",
+                "description": "Pagination token for the next page of results."
+              },
+              "result_count": {
+                "type": "integer",
+                "description": "Number of items in the data array.",
+                "format": "int32"
+              }
+            }
           }
         }
       },
@@ -35235,6 +35305,20 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Problem"
+            }
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "next_token": {
+                "type": "string",
+                "description": "Pagination token for the next page of results."
+              },
+              "result_count": {
+                "type": "integer",
+                "description": "Number of items in the data array.",
+                "format": "int32"
+              }
             }
           }
         }
@@ -37184,7 +37268,7 @@
             "pattern": "^[A-Za-z0-9+/=_-]+$"
           },
           "message_event_signature": {
-            "description": "Message event signature supplied with an action signature.",
+            "description": "Message event signature supplied with an action signature. Provide either the top-level signature fields (`signature`, `public_key_version`, `signature_version`) or `third_party_app_signature` alone with all top-level signature fields omitted.",
             "$ref": "#/components/schemas/MarkChatConversationReadActionSignaturesMessageEventSignature"
           },
           "message_id": {
@@ -37200,11 +37284,6 @@
       },
       "MarkChatConversationReadActionSignaturesMessageEventSignature": {
         "type": "object",
-        "required": [
-          "signature",
-          "public_key_version",
-          "signature_version"
-        ],
         "properties": {
           "message_signing_key_info_list": {
             "type": "array",
@@ -37232,6 +37311,10 @@
           "signing_public_key": {
             "type": "string",
             "description": "The public key used for signing."
+          },
+          "third_party_app_signature": {
+            "description": "Signature produced by a connected app signing on behalf of the user in a 1:1 non-self conversation. When present, all top-level signature fields (`signature`, `public_key_version`, `signature_version`, `signing_public_key`) must be omitted.",
+            "$ref": "#/components/schemas/MarkChatConversationReadActionSignaturesMessageEventSignatureThirdPartyAppSignature"
           }
         }
       },
@@ -37249,6 +37332,42 @@
           "signing_public_key": {
             "type": "string",
             "description": "The signing public key."
+          }
+        }
+      },
+      "MarkChatConversationReadActionSignaturesMessageEventSignatureThirdPartyAppSignature": {
+        "type": "object",
+        "required": [
+          "signature",
+          "public_key_version",
+          "signature_version"
+        ],
+        "properties": {
+          "client_application_id": {
+            "type": "string",
+            "description": "Optional client application ID of the connected app; when provided, it must match the calling app.",
+            "pattern": "^[0-9]{1,19}$"
+          },
+          "owner_user_id": {
+            "type": "string",
+            "description": "Optional user ID of the account that owns the connected app; when provided, it must match the app owner.",
+            "pattern": "^[0-9]{1,19}$"
+          },
+          "public_key_version": {
+            "type": "string",
+            "description": "The version of the connected app's public key used for signing.",
+            "pattern": "^[0-9]+$"
+          },
+          "signature": {
+            "type": "string",
+            "description": "Base64-encoded signature produced by the connected app.",
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9+/=_-]+$"
+          },
+          "signature_version": {
+            "type": "string",
+            "description": "The version of the signature algorithm.",
+            "pattern": "^[0-9]+$"
           }
         }
       },
