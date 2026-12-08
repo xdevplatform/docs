@@ -13,7 +13,7 @@ Every failure in the Chat XDK is assigned a structured error kind by the Rust co
 
 | Error kind | Meaning | Rust `ErrorKind` | Python exception (`ChatXdkError`) | Ruby exception (`ChatXdk::*`) | JS `ChatXdkError.kind` | Go `chatxdk.ErrorKind` | C# `ChatXdkErrorKind` and Java `ChatXdkException.Kind` | C ABI `kind` |
 |:-----------|:--------|:-----------------|:----------------------------------|:------------------------------|:-----------------------|:-----------------------|:------------------------------------------------------|:-------------|
-| **Invalid input** | A parameter is missing, malformed, or disallowed (including unsupported actions in connected-app mode). | `InvalidInput` | `InvalidInputError` | `InvalidInputError` (`:invalid_input`) | `invalidInput` | `ErrorKindInvalidInput` | `InvalidInput` and `INVALID_INPUT` | `invalid_input` |
+| **Invalid input** | A parameter is missing, malformed, or disallowed. | `InvalidInput` | `InvalidInputError` | `InvalidInputError` (`:invalid_input`) | `invalidInput` | `ErrorKindInvalidInput` | `InvalidInput` and `INVALID_INPUT` | `invalid_input` |
 | **Invalid state** | Required session state is missing, such as locked keys, unset `setIdentity`, missing cached key, or missing Juicebox config. | `InvalidState` | `InvalidStateError` | `InvalidStateError` (`:invalid_state`) | `invalidState` | `ErrorKindInvalidState` | `InvalidState` and `INVALID_STATE` | `invalid_state` |
 | **Parse** | An event or wire payload is malformed. | `Parse` | `ParseError` | `ParseError` (`:parse`) | `parse` | `ErrorKindParse` | `Parse` and `PARSE` | `parse` |
 | **Decryption** | Ciphertext failed to decrypt or no matching conversation key was available. | `Decryption` | `DecryptionError` | `DecryptionError` (`:decryption`) | `decryption` | `ErrorKindDecryption` | `Decryption` and `DECRYPTION` | `decryption` |
@@ -21,6 +21,7 @@ Every failure in the Chat XDK is assigned a structured error kind by the Rust co
 | **Invalid PIN** | Secure key backup rejected the PIN. Carries `guessesRemaining` when available. | `InvalidPin` | `InvalidPinError` | `InvalidPinError` (`:invalid_pin`) | `invalidPin` | `ErrorKindInvalidPin` | `InvalidPin` and `INVALID_PIN` | `invalid_pin` |
 | **Juicebox** | Another secure key backup failure (such as realm rate limits or network errors). | `Juicebox` | `JuiceboxError` | `JuiceboxError` (`:juicebox`) | `juicebox` | `ErrorKindJuicebox` | `Juicebox` and `JUICEBOX` | `juicebox` |
 | **Internal** | An unexpected failure inside the SDK. | `Internal` | `ChatXdkError` | `Error` (`:internal`) | `internal` | `ErrorKindInternal` | `Internal` and `INTERNAL` | `internal` |
+| **Unsupported in connected-app mode** | The action isn't available in connected-app mode, such as a message delete. See [Connected-app mode errors](#connected-app-mode-errors). | `UnsupportedInConnectedAppMode` | `UnsupportedInConnectedAppModeError` | `UnsupportedInConnectedAppModeError` (`:unsupported_in_connected_app_mode`) | `unsupportedInConnectedAppMode` | `ErrorKindUnsupportedInConnectedAppMode` | `UnsupportedInConnectedAppMode` and `UNSUPPORTED_IN_CONNECTED_APP_MODE` | `unsupported_in_connected_app_mode` |
 
 In Python, `ChatXdkError` subclasses `ValueError`, and missing or wrong-type arguments raise `TypeError`.
 
@@ -161,7 +162,7 @@ Note also that `decryptEvent` throws `InvalidInput` when handed a `for_key_rotat
 
 ## Connected-app mode errors
 
-Connected-app mode (added in Chat XDK **v0.8.0**, with non-self 1:1 key creation and rotation added in **v0.8.1**) raises `InvalidInput` for all connected-app validation failures (except an unset session identity, which raises `InvalidState`):
+Connected-app mode (added in Chat XDK **v0.8.0**, with non-self 1:1 key creation and rotation added in **v0.8.1**) raises `InvalidInput` for connected-app validation failures, `UnsupportedInConnectedAppMode` for actions connected apps can't take (in Chat XDK **v0.8.1** and earlier these also raise `InvalidInput`), and `InvalidState` for an unset session identity:
 
 | Condition | What the SDK reports | Fix |
 |:----------|:---------------------|:----|
@@ -171,7 +172,8 @@ Connected-app mode (added in Chat XDK **v0.8.0**, with non-self 1:1 key creation
 | Explicit `senderId` is the app owner, not a participant, or does not authorize the app | Rejects with `InvalidInput` naming `sender_id` | Omit `senderId` for normal 1:1s, or pass the authorizing user's ID. |
 | Bare user ID instead of a 1:1 pair | `conversation_id '...' must be a 1:1 pair ('userA:userB' or 'userA-userB') in connected-app mode` | Pass both participant IDs (`peerId:connectedUserId` or `peerId-connectedUserId`). |
 | Group conversation or self-DM | Rejects with `InvalidInput` stating connected-app mode supports non-self 1:1 conversations only | Use a non-connected-app `Chat` session for groups and self-DMs (including group or self-DM calls to `prepareConversationKeyChange` and `recoverSend`). |
-| Unsupported prepare action (`prepareMessageDelete`, group or settings prepares) | `<action> is not supported in connected-app mode: use a separate Chat session without client_app_id for direct actions` | Use a separate `Chat` instance without `clientAppId` for direct actions as the app owner. Non-self 1:1 key-change prepares (`prepareConversationKeyChange`) and `recoverSend` with `recipientKeyChanged` are supported in connected-app mode starting in **v0.8.1**. |
+| Message delete (`prepareMessageDelete`) | `UnsupportedInConnectedAppMode`: `Message delete is not supported for connected apps: a delete must be signed with the user's own keys, which a connected app never holds. Hide the delete action in connected-app mode.` | Hide the delete action in your app while it acts as a connected app. The X API accepts a delete only when it is signed with the user's own keys, and there is no app-signed delete. |
+| Group or settings prepare | `UnsupportedInConnectedAppMode`: `<action> is not supported in connected-app mode: use a separate Chat session without client_app_id for direct actions` | Use a separate `Chat` instance without `clientAppId` for direct actions as the app owner. Non-self 1:1 key-change prepares (`prepareConversationKeyChange`) and `recoverSend` with `recipientKeyChanged` are supported in connected-app mode starting in **v0.8.1**. |
 
 ---
 
