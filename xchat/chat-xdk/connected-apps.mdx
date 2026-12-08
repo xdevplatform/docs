@@ -252,17 +252,21 @@ await xApiAsUser.post(
 );
 ```
 
-To prepare a read receipt in connected-app mode, call `prepareMarkConversationReadAsync` (or `prepareMarkConversationRead` with preloaded public keys) and post `readAction.requestBody` to `/2/chat/conversations/${readAction.restConversationId}/read` with the connected user's OAuth token:
+To send a read receipt in connected-app mode, call `prepareMarkConversationReadAsync` (or `prepareMarkConversationRead` with preloaded public keys) and post `readAction.requestBody` unchanged to `/2/chat/conversations/${readAction.restConversationId}/read` with the connected user's OAuth token:
 
 ```typescript
 const readAction = await appChat.prepareMarkConversationReadAsync({
   conversationId,
   seenUntilSequenceId: lastSequenceId,
 });
+await xApiAsUser.post(
+  `/2/chat/conversations/${readAction.restConversationId}/read`,
+  readAction.requestBody,
+);
 ```
 
 <Note>
-Sending connected-app read receipts through `POST /2/chat/conversations/{id}/read` requires an X API update that is currently in progress.
+Connected-app read receipts are available through [`POST /2/chat/conversations/{id}/read`](/x-api/chat/mark-conversation-as-read) with Chat XDK **v0.8.0** or later (**v0.8.1** recommended). They work only in 1:1 conversations, not group conversations or self-DMs. The user's token needs the `dm.write`, `tweet.read`, and `users.read` OAuth 2.0 scopes, or OAuth 1.0a with the **"Read, Write and Direct Messages"** app permission. Recipients ignore a read receipt that is not signed (sent without `action_signatures`), so always post the `requestBody` from the SDK. See [Mark a conversation read](/xchat/chat-xdk/actions#mark-a-conversation-read).
 </Note>
 
 ### 4. Recipients verify with no extra code
@@ -286,7 +290,7 @@ const event = peerChat.decryptEvent({ eventB64 });
 | **Starting and rotating non-self 1:1 conversations** (`prepareConversationKeyChange`, `prepareConversationKeyChangeAsync`) | Supported for non-self 1:1 conversations (Chat XDK **v0.8.1+**). Infers the connected user (pass `senderId` only if both participants authorize the same app) and wraps keys for both participants and any connected apps. Rejects groups, self-DMs, and bare user IDs with `InvalidInput`. |
 | **Sending 1:1 messages** (`encryptMessage`, `encryptReply`, `encryptForward`, `encryptAddReaction`, `encryptRemoveReaction`, `encryptEdit`, plus `*Async` and `encryptFile`, `fileEncryptor`) | Supported for non-self 1:1 conversations. Rejects groups, self-DMs, and bare user IDs. |
 | **Recovering from send failures** (`recoverSend` / `recoverSendAsync` with `conversationKeyOutOfDate` or `recipientKeyChanged`) | Supported for non-self 1:1 conversations (`recipientKeyChanged` added in Chat XDK **v0.8.1**). Rejects groups, self-DMs, and bare user IDs with `InvalidInput`. |
-| **1:1 read receipts** (`prepareMarkConversationRead`, `prepareMarkConversationReadAsync`) | The SDK builds `requestBody` and `restConversationId` for `POST /2/chat/conversations/{id}/read`. Sending connected-app read receipts through the X API requires an X API update that is in progress. |
+| **1:1 read receipts** (`prepareMarkConversationRead`, `prepareMarkConversationReadAsync`) | Supported for non-self 1:1 conversations (Chat XDK **v0.8.0+**). Post `requestBody` unchanged to `POST /2/chat/conversations/{restConversationId}/read` with the connected user's OAuth token. Rejects groups, self-DMs, and bare user IDs. |
 | **Message deletes** (`prepareMessageDelete`) | Not supported. Throws `InvalidInput`. |
 | **All group actions** (`prepareGroupCreate`, `prepareGroupMembersChange`, `prepareGroupMembersRemove`, `prepareGroupLeave`, `prepareGroupTitleChange`, `prepareGroupDescriptionChange`, `prepareGroupAvatarChange`, `prepareGroupAdminsAdd`, `prepareGroupAdminsRemove`, `prepareGroupInviteEnable`, `prepareGroupInviteDisable`, `prepareGroupJoinRequest`, `prepareGroupJoinReject`) | Not supported. Throws `InvalidInput`. |
 | **All conversation settings** (`prepareMessageTtlChange`, `prepareMessageTtlRemove`, `prepareConversationMute`, `prepareConversationArchive`, `prepareScreenCapture`) | Not supported. Throws `InvalidInput`. |

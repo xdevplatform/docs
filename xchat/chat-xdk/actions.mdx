@@ -11,14 +11,18 @@ Beyond encrypted messages and group changes, X Chat requires signed action paylo
 
 ## Mark a conversation read
 
-Call `prepareMarkConversationRead` (or `prepareMarkConversationReadAsync` in JavaScript and .NET) with `conversationId` and `seenUntilSequenceId` (the `sequence_id` of the newest event read). Optional `seenAtMsec` defaults to the current Unix epoch time in milliseconds.
+Read receipts are available through [`POST /2/chat/conversations/{id}/read`](/x-api/chat/mark-conversation-as-read). Call `prepareMarkConversationRead` (or `prepareMarkConversationReadAsync` in JavaScript and .NET) with `conversationId` and `seenUntilSequenceId` (the `sequence_id` of the newest event read), then post the `requestBody` it returns unchanged with the user's access token. Optional `seenAtMsec` defaults to the current Unix epoch time in milliseconds.
+
+- **Chat XDK version:** Use **v0.8.1** (recommended). Read receipts signed by a connected app require **v0.8.0** or later, and read receipts signed with the user's own keys require **v0.7.0** or later.
+- **Authentication:** Use an OAuth 2.0 user token with the `dm.write`, `tweet.read`, and `users.read` scopes, or an OAuth 1.0a user token from an app with the **"Read, Write and Direct Messages"** permission.
+- **Signed receipts only:** Recipients ignore a read receipt that is not signed (sent without `action_signatures`), so always post the `requestBody` from the SDK.
 
 ### Connected apps (default)
 
-On a connected-app session (`clientAppId` on `setIdentity`), pass the 1:1 conversation pair (`peerId:connectedUserId`) to `prepareMarkConversationReadAsync` (or `prepareMarkConversationRead` with preloaded public keys). The SDK infers the connected user participant and builds `requestBody` and `restConversationId` ready to post to `POST /2/chat/conversations/{restConversationId}/read`.
+On a connected-app session (`clientAppId` on `setIdentity`), pass the 1:1 conversation pair (`peerId:connectedUserId`) to `prepareMarkConversationReadAsync` (or `prepareMarkConversationRead` with preloaded public keys). The SDK infers the connected user participant and builds `requestBody` and `restConversationId` ready to post to `POST /2/chat/conversations/{restConversationId}/read` with the connected user's OAuth token.
 
 <Note>
-Sending connected-app read receipts through `POST /2/chat/conversations/{id}/read` requires an X API update that is currently in progress.
+In connected-app mode, read receipts work only in 1:1 conversations. Group conversations and self-DMs are not supported.
 </Note>
 
 <Tabs>
@@ -38,6 +42,11 @@ Sending connected-app read receipts through `POST /2/chat/conversations/{id}/rea
       conversationId: `${peerId}:${connectedUserId}`,
       seenUntilSequenceId: lastSequenceId,
     });
+
+    await xApiAsUser.post(
+      `/2/chat/conversations/${readAction.restConversationId}/read`,
+      readAction.requestBody,
+    );
     ```
   </Tab>
   <Tab title="Python">
@@ -59,6 +68,11 @@ Sending connected-app read receipts through `POST /2/chat/conversations/{id}/rea
 
     read_action = app_chat.prepare_mark_conversation_read(
         MarkConversationReadParams(f"{peer_id}:{connected_user_id}", last_sequence_id)
+    )
+
+    x_api_as_user.post(
+        f"/2/chat/conversations/{read_action['rest_conversation_id']}/read",
+        read_action["request_body"],
     )
     ```
   </Tab>
