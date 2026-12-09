@@ -236,12 +236,17 @@ Design the shared cache to:
 - Deduplicate concurrent lookups for the same user ID so simultaneous requests make one API call.
 - Evict failed lookups immediately so the next request retries.
 - Expire cached records after a few minutes (for example, 5 minutes) so newly registered keys are picked up.
+- Expose an `invalidate(userIds)` helper so you can evict a conversation's participants immediately before calling `recoverSend` on `recipientKeyChanged` (for example, when a participant rotated keys or connected/disconnected an app within the TTL window).
 
 ```typescript
 import { createChat, type PublicKeyRecords, type ServerChat } from "@xdevplatform/chat-xdk-server";
 
 const KEY_TTL_MS = 5 * 60_000;
 const keyCache = new Map<string, { promise: Promise<PublicKeyRecords[string] | null>; expiresAt: number }>();
+
+function invalidatePublicKeys(userIds: string[]): void {
+  for (const id of userIds) keyCache.delete(id);
+}
 
 async function resolvePublicKeys(userIds: string[]): Promise<PublicKeyRecords> {
   const out: PublicKeyRecords = {};
