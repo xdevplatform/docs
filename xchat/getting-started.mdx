@@ -567,6 +567,8 @@ Every send and prepare result also includes `requestBody` (ready-to-post `snake_
 <Tabs>
   <Tab title="Python">
     ```python
+    from chat_xdk import ConversationKeyChangeParams
+
     def public_key_input(user_id: str) -> dict:
         r = client.chat.get_user_public_keys(
             user_id, public_key_fields=["public_key_version", "public_key"]
@@ -574,8 +576,10 @@ Every send and prepare result also includes `requestBody` (ready-to-post `snake_
         return {"user_id": user_id, "public_key": r["public_key"], "key_version": r["public_key_version"]}
 
     prepared = chat.prepare_conversation_key_change(
-        [public_key_input("YOUR_USER_ID"), public_key_input("RECIPIENT_USER_ID")],
-        # conversation_id=None for a new 1:1; pass the id to rotate later
+        ConversationKeyChangeParams(
+            public_keys=[public_key_input("YOUR_USER_ID"), public_key_input("RECIPIENT_USER_ID")],
+            # conversation_id=None for a new 1:1; pass the id to rotate later
+        )
     )
     resp = client.chat.add_conversation_keys(
         "RECIPIENT_USER_ID",
@@ -654,7 +658,7 @@ Every send and prepare result also includes `requestBody` (ready-to-post `snake_
     // (user_id, public_key, key_version ← public_key_version)
     // New 1:1; set params.conversation_id = Some(id) to rotate later
     let prepared = chat.prepare_conversation_key_change(
-        ConversationKeyChangeParams::new(public_key_inputs),
+        &ConversationKeyChangeParams::new(public_key_inputs),
     )?;
     let participant_keys: Vec<_> = prepared
         .participant_keys
@@ -850,14 +854,17 @@ Use a **hyphenated** conversation id in the URL path when the API requires it (`
 <Tabs>
   <Tab title="Python">
     ```python
+    from chat_xdk import EncryptMessageParams
     from xdk.chat.models import SendMessageRequest
 
     # Sender identity resolves from set_identity (step 2)
     payload = chat.encrypt_message(
-        "CONVERSATION_ID",
-        "Hello!",
-        conversation_key=conv_key,
-        conversation_key_version=conv_key_version,
+        EncryptMessageParams(
+            "CONVERSATION_ID",
+            "Hello!",
+            conversation_key=conv_key,
+            conversation_key_version=conv_key_version,
+        )
     )
     client.chat.send_message(
         "RECIPIENT_USER_ID",
@@ -891,7 +898,7 @@ Use a **hyphenated** conversation id in the URL path when the API requires it (`
 
     // Sender identity resolves from set_identity (step 2)
     let payload = chat.encrypt_message(
-        EncryptMessageParams::new(&conversation_id, "Hello!")
+        &EncryptMessageParams::new(&conversation_id, "Hello!")
             .with_conversation_key(conv_key, &conv_key_version),
     )?;
     let body = serde_json::json!({
@@ -982,7 +989,7 @@ Use a **hyphenated** conversation id in the URL path when the API requires it (`
 </Tabs>
 
 <Note>
-The snippets pass the conversation key explicitly because in this flow you just created it in step 4. Once the key cache is on and a `decrypt_events` pass has verified the conversation's key ([step 6](#6-receive-and-decrypt)), `encrypt_message(conversation_id, text)` alone is enough: the SDK fills in the latest verified key. Retries should resend the **same** encrypted payload, so an id is never minted twice.
+The snippets pass the conversation key explicitly because in this flow you just created it in step 4. Once the key cache is on and a `decrypt_events` pass has verified the conversation's key ([step 6](#6-receive-and-decrypt)), `encrypt_message(EncryptMessageParams(conversation_id, text))` alone is enough: the SDK fills in the latest verified key. Retries should resend the **same** encrypted payload, so an id is never minted twice.
 </Note>
 
 ---
@@ -1024,11 +1031,13 @@ Use [webhooks or the activity stream](/xchat/real-time-events) for live traffic,
     )
     chat.set_cache_keys(True)
 
+    from chat_xdk import DecryptEventParams, DecryptEventsParams
+
     # Initial load or pagination: batch decrypt. Conversation keys are
     # extracted from the KeyChange events in the batch; per-event failures
     # are collected in result["errors"], never raised.
-    result = chat.decrypt_events(all_events_b64)
-    for dm in result["messages"]:
+    result = chat.decrypt_events(DecryptEventsParams(all_events_b64))
+    for dm in result["events"]:
         event = dm["event"]
         if event["type"] == "Message" and event["content"]["content_type"] == "Text":
             print(event["sender_id"], event["content"]["text"], event["verified"])
@@ -1038,8 +1047,8 @@ Use [webhooks or the activity stream](/xchat/real-time-events) for live traffic,
         if payload.get("conversation_key_change_event"):
             # A rotation enters the key cache only after its signature
             # verifies, which is what decrypt_events does
-            chat.decrypt_events([payload["conversation_key_change_event"]])
-        event = chat.decrypt_event(payload["encoded_event"])  # raises on failure
+            chat.decrypt_events(DecryptEventsParams([payload["conversation_key_change_event"]]))
+        event = chat.decrypt_event(DecryptEventParams(payload["encoded_event"]))  # raises on failure
         if event["type"] == "Message" and event["content"]["content_type"] == "Text":
             print(event["sender_id"], event["content"]["text"], event["verified"])
     ```
@@ -1076,8 +1085,8 @@ Use [webhooks or the activity stream](/xchat/real-time-events) for live traffic,
     // Initial load or pagination: batch decrypt. Conversation keys are
     // extracted from the KeyChange events in the batch; per-event failures
     // are collected in result.errors, never thrown.
-    const result = chat.decryptEvents(allEventsB64);
-    for (const dm of result.messages) {
+    const result = chat.decryptEvents({ events: allEventsB64 });
+    for (const dm of result.events) {
       if (dm.event.type === 'message' && dm.event.content?.contentType === 'text') {
         console.log(dm.event.senderId, dm.event.content.text, dm.event.verified);
       }
@@ -1091,9 +1100,9 @@ Use [webhooks or the activity stream](/xchat/real-time-events) for live traffic,
       if (payload.conversation_key_change_event) {
         // A rotation enters the key cache only after its signature
         // verifies, which is what decryptEvents does
-        chat.decryptEvents([payload.conversation_key_change_event]);
+        chat.decryptEvents({ events: [payload.conversation_key_change_event] });
       }
-      const event = chat.decryptEvent(payload.encoded_event); // throws on failure
+      const event = chat.decryptEvent({ eventB64: payload.encoded_event }); // throws on failure
       if (event.type === 'message' && event.content?.contentType === 'text') {
         console.log(event.senderId, event.content.text, event.verified);
       }
@@ -1102,20 +1111,22 @@ Use [webhooks or the activity stream](/xchat/real-time-events) for live traffic,
   </Tab>
   <Tab title="Rust">
     ```rust
+    use chat_xdk_core::{DecryptEventParams, DecryptEventsParams};
+
     // Once per instance: fill the signing-key store (Vec<SigningKeyEntry>
     // from GET /2/users/{id}/public_keys) and enable the key cache
     chat.set_signing_keys(participant_signing_keys);
     chat.set_cache_keys(true);
 
     // Initial load: batch decrypt; per-event failures land in result.errors
-    let result = chat.decrypt_events(&all_events_b64, &[]);
+    let result = chat.decrypt_events(&DecryptEventsParams::new(all_events_b64))?;
 
     // Live traffic: a rotation enters the key cache only after its
     // signature verifies, which is what decrypt_events does
     if let Some(kc) = key_change_b64.as_deref() {
-        chat.decrypt_events(&[kc], &[]);
+        chat.decrypt_events(&DecryptEventsParams::new(vec![kc.to_string()]))?;
     }
-    let event = chat.decrypt_event(&encoded_event, &Default::default(), &[])?;
+    let event = chat.decrypt_event(&DecryptEventParams::new(encoded_event, Default::default()))?;
     ```
   </Tab>
   <Tab title="Go">
@@ -1128,11 +1139,11 @@ Use [webhooks or the activity stream](/xchat/real-time-events) for live traffic,
     chat.SetCacheKeys(true)
 
     // Initial load: batch decrypt; per-event failures land in result.Errors
-    result, err := chat.DecryptEvents(allEventsB64, nil)
+    result, err := chat.DecryptEvents(chatxdk.DecryptEventsParams{Events: allEventsB64})
     if err != nil {
         log.Fatal(err)
     }
-    for _, dm := range result.Messages {
+    for _, dm := range result.Events {
         if dm.Event.Type == "Message" {
             fmt.Println(dm.Event.AsMessage().Text())
         }
@@ -1141,9 +1152,9 @@ Use [webhooks or the activity stream](/xchat/real-time-events) for live traffic,
     // Live traffic: a rotation enters the key cache only after its
     // signature verifies, which is what DecryptEvents does
     if keyChange != "" {
-        chat.DecryptEvents([]string{keyChange}, nil)
+        _, _ = chat.DecryptEvents(chatxdk.DecryptEventsParams{Events: []string{keyChange}})
     }
-    event, err := chat.DecryptEvent(encodedEvent, nil, nil)
+    event, err := chat.DecryptEvent(chatxdk.DecryptEventParams{EventB64: encodedEvent})
     if err == nil && event.Type == "Message" {
         fmt.Println(event.AsMessage().Text())
     }
@@ -1157,8 +1168,8 @@ Use [webhooks or the activity stream](/xchat/real-time-events) for live traffic,
     chat.SetCacheKeys(true);
 
     // Initial load: batch decrypt; per-event failures land in result.Errors
-    var result = chat.DecryptEvents(allEventsB64);
-    foreach (var dm in result.Messages)
+    var result = chat.DecryptEvents(new DecryptEventsParams(allEventsB64));
+    foreach (var dm in result.Events)
     {
         if (dm.Event.GetProperty("type").GetString() == "Message")
             Console.WriteLine(dm.Event.GetProperty("content").GetProperty("text").GetString());
@@ -1167,8 +1178,8 @@ Use [webhooks or the activity stream](/xchat/real-time-events) for live traffic,
     // Live traffic: a rotation enters the key cache only after its
     // signature verifies, which is what DecryptEvents does
     if (!string.IsNullOrEmpty(keyChangeB64))
-        chat.DecryptEvents(new[] { keyChangeB64 });
-    var evt = chat.DecryptEvent(encodedEvent);  // throws on failure
+        chat.DecryptEvents(new DecryptEventsParams(new[] { keyChangeB64 }));
+    var evt = chat.DecryptEvent(new DecryptEventParams(encodedEvent));  // throws on failure
     if (evt.GetProperty("type").GetString() == "Message")
         Console.WriteLine(evt.GetProperty("content").GetProperty("text").GetString());
     ```
@@ -1181,8 +1192,8 @@ Use [webhooks or the activity stream](/xchat/real-time-events) for live traffic,
     chat.setCacheKeys(true);
 
     // Initial load: batch decrypt; per-event failures land in result.errors
-    DecryptEventsResult result = chat.decryptEvents(allEventsB64, null);
-    for (DecryptedMessage dm : result.messages) {
+    DecryptEventsResult result = chat.decryptEvents(new DecryptEventsParams(allEventsB64));
+    for (DecryptedEvent dm : result.events) {
         if ("Message".equals(dm.event.path("type").asText())) {
             System.out.println(dm.event.path("content").path("text").asText());
         }
@@ -1191,9 +1202,9 @@ Use [webhooks or the activity stream](/xchat/real-time-events) for live traffic,
     // Live traffic: a rotation enters the key cache only after its
     // signature verifies, which is what decryptEvents does
     if (keyChangeB64 != null && !keyChangeB64.isEmpty()) {
-        chat.decryptEvents(List.of(keyChangeB64), null);
+        chat.decryptEvents(new DecryptEventsParams(List.of(keyChangeB64)));
     }
-    JsonNode evt = chat.decryptEvent(encodedEvent, (Map<String, byte[]>) null, null);
+    JsonNode evt = chat.decryptEvent(new DecryptEventParams(encodedEvent));
     if ("Message".equals(evt.path("type").asText())) {
         System.out.println(evt.path("content").path("text").asText());
     }
@@ -1202,7 +1213,7 @@ Use [webhooks or the activity stream](/xchat/real-time-events) for live traffic,
 </Tabs>
 
 <Note>
-**Serverless or multi-instance?** The signing-key store and key cache live in the SDK instance's memory. Where that doesn't fit (one invocation decrypts, another sends), pass keys explicitly instead: `decrypt_events(events, signing_keys)`, `decrypt_event(event_b64, conversation_keys, signing_keys)`, and the `conversation_key`/`conversation_key_version` overrides on the encrypt methods. Persist the `conversation_keys` returned by `decrypt_events` yourself and pass them back in.
+**Serverless or multi-instance?** The signing-key store and key cache live in the SDK instance's memory. Where that doesn't fit (one invocation decrypts, another sends), pass keys explicitly on the params object instead (`DecryptEventsParams(events, signing_keys=...)`, `DecryptEventParams(event_b64, conversation_keys, signing_keys=...)`, and the `conversation_key`/`conversation_key_version` overrides on the encrypt methods). Persist the `conversation_keys` returned by `decrypt_events` yourself and pass them back in.
 </Note>
 
 Complete poll-and-reply bots for every language: [chat-xdk/examples](https://github.com/xdevplatform/chat-xdk/tree/main/examples).
