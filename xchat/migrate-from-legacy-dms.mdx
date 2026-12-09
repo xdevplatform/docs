@@ -288,23 +288,23 @@ Use this flowchart to decide how to send a 1:1 message as a connected user: encr
 
 ```mermaid
 flowchart TD
-    start(["Send a 1:1 message as the connected user"]) --> setup{"Does the sending user have X Chat set up?"}
-    setup -- No --> pin["User opens X Chat once on x.com or the X app and creates a PIN, or you register a keypair and PIN for an account you operate"]
-    pin -- "Until then, sends fail with 400 xchat-setup-required" --> setup
-    setup -- Yes --> request{"Replying to an incoming message request the user hasn't accepted?"}
-    request -- Yes --> accept["Accept it first: POST /2/chat/message_requests/{id}/accept"]
-    accept --> encrypted["Send encrypted with the Chat XDK"]
-    request -- No --> haskey{"Already have the conversation key (existing encrypted 1:1)?"}
-    haskey -- Yes --> encrypted
-    haskey -- No --> eligibility["GET /2/users/{id}?user.fields=receives_your_chat with the sending user's token"]
-    eligibility -- "encrypted" --> createkey["Create the conversation key with Chat XDK v0.8.1+"]
-    createkey --> encrypted
-    eligibility -- "anything else" --> plain["Send plain text as a message request: POST /2/chat/conversations/{id}/messages with content.message (no conversation key)"]
-    plain --> pending["Response has is_message_request: true. Lands in the recipient's message requests. Daily message-request limits apply."]
-    pending --> accepted{"Recipient accepts?"}
-    accepted -- Yes --> eligibility
-    accepted -- "Not yet" --> wait(["Wait. Further sends stay in their requests."])
-    encrypted --> inbox(["Message lands in the recipient's main inbox"])
+    A([Send a 1:1 message as the connected user]) --> C{Does the sending user have X Chat set up?}
+    C -- No --> C1[User opens X Chat once on x.com or the X app and creates a PIN,<br/>or you register a keypair and PIN for them.<br/>Otherwise sends fail with 400 xchat-setup-required]
+    C1 --> C
+    C -- Yes --> D{Is this a reply to an incoming<br/>message request the user hasn't accepted?}
+    D -- Yes --> D1[Accept it first:<br/>POST /2/chat/message_requests/:id/accept]
+    D1 --> F
+    D -- No --> E{Do you already have the conversation key?<br/>Existing encrypted 1:1}
+    E -- Yes --> F[Send encrypted with the Chat XDK]
+    E -- No --> G["GET /2/users/:id?user.fields=receives_your_chat<br/>with the sending user's token"]
+    G -- "#quot;encrypted#quot;" --> H[Create the conversation key with the Chat XDK v0.8.1+]
+    H --> F
+    F --> F1([Lands in the recipient's main inbox])
+    G -- anything else --> I["Send plain text as a message request:<br/>POST /2/chat/conversations/:id/messages with content.message<br/>Don't create a conversation key"]
+    I --> I1(["Response has is_message_request: true.<br/>Lands in the recipient's message requests.<br/>Daily message request limits apply"])
+    I1 --> J{Recipient accepts?}
+    J -- Yes --> G
+    J -- Not yet --> K([Wait. Further sends stay in their requests])
 ```
 
 Reference pages: [Send a chat message](/x-api/chat/send-chat-message), [Accept a chat message request](/x-api/chat/accept-a-chat-message-request), [Get user by ID](/x-api/users/get-user-by-id) (`user.fields=receives_your_chat`), [Add conversation keys](/x-api/chat/add-conversation-keys), and [Connected apps](/xchat/chat-xdk/connected-apps). For message request details, see [Can I start a chat with someone who doesn't follow me?](/xchat/migrate-from-legacy-dms/faq#can-i-start-a-chat-with-someone-who-doesnt-follow-me)
@@ -315,16 +315,15 @@ Use this flowchart to handle an X Chat event for a connected user, whether it ar
 
 ```mermaid
 flowchart TD
-    start(["X Chat event arrives for a connected user (webhook or GET conversation events)"]) --> isenc{"Is the message encrypted?"}
-    isenc -- No --> plain["Plain text: an older legacy DM or a message request. Read it as is."]
-    plain --> answer{"A message request you want to answer?"}
-    answer -- Yes --> accept["Accept it first: POST /2/chat/message_requests/{id}/accept"]
-    accept --> reply(["Reply using the sending flowchart"])
-    answer -- No --> done(["Done"])
-    isenc -- Yes --> decrypt["Pass the event to the Chat XDK to decrypt"]
-    decrypt --> after{"Conversation started, or its key rotated, after the user connected your app?"}
-    after -- Yes --> ok(["Chat XDK decrypts it with your app owner's keys. Nothing else to do."])
-    after -- No --> blocked(["Can't be decrypted: the key was never shared with your app. This is a known limitation that X is working on."])
+    A([X Chat event arrives for a connected user<br/>webhook or GET conversation events]) --> B{Is the message encrypted?}
+    B -- No --> C[Plain text: an older legacy DM<br/>or a message request. Read it as is]
+    C --> C1{Is it a message request<br/>you want to answer?}
+    C1 -- Yes --> C2[Accept it first:<br/>POST /2/chat/message_requests/:id/accept<br/>then reply using the send flow]
+    C1 -- No --> Z([Done])
+    B -- Yes --> D[Pass the event to the Chat XDK to decrypt]
+    D --> E{Was the conversation started or its key<br/>rotated after the user connected your app?}
+    E -- Yes --> F([The Chat XDK decrypts it with your app owner's keys.<br/>Nothing else to do])
+    E -- No --> G([Can't be decrypted: the key was never shared with your app.<br/>Known limitation we're working on])
 ```
 
 Reference pages: [Real-time events](/xchat/real-time-events), [Get chat conversation events](/x-api/chat/get-chat-conversation-events), [Accept a chat message request](/x-api/chat/accept-a-chat-message-request), and [Connected apps](/xchat/chat-xdk/connected-apps). To reply, follow the [sending flowchart](#sending-flowchart-for-connected-users).
