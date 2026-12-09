@@ -17,7 +17,7 @@ Existing conversations are upgraded on X's side — you do **not** need to migra
 
 <CardGroup cols={2}>
   <Card title="Auth & OAuth scopes" icon="key" href="#2-authentication-and-oauth-20-scope-matrix">
-    User-context tokens, `media.write` for downloads, and OAuth 1.0a compatibility until Mar 31, 2027.
+    User-context tokens, `media` for downloads, and OAuth 1.0a compatibility until Mar 31, 2027.
   </Card>
   <Card title="Endpoint & event mapping" icon="arrow-right-arrow-left" href="#3-endpoint-mapping">
     Full v2, v1.1, Account Activity, X Activity, and new X Chat endpoint mappings.
@@ -53,7 +53,7 @@ Existing conversations are upgraded on X's side — you do **not** need to migra
     | **Read response** | `dm_events` objects with plaintext `text`, `sender_id`, `attachments` | `ChatMessageEvent` objects with encrypted `encoded_event`, decrypted via the Chat XDK |
     | **Starting a 1:1** | One send call | Conversation key setup (`POST /2/chat/conversations/{id}/keys`) first if no key exists, then send |
     | **Reading history** | Cross-conversation `GET /2/dm_events` feed | No global feed — list `GET /2/chat/conversations` (`?start_time=`), then page `GET /2/chat/conversations/{id}/events` |
-    | **Media** | Uploaded once via general media upload; server-readable | Client-encrypted (`encrypt_file`), uploaded in chunks, downloaded as ciphertext (`media.write` required for **both** upload and download) |
+    | **Media** | Uploaded once via general media upload; server-readable | Client-encrypted (`encrypt_file`), uploaded in chunks, downloaded as ciphertext (`media` required for **both** upload and download) |
     | **Real-time delivery** | Account Activity `direct_message_*` webhooks / XAA `dm.*` | X Activity API `chat.*` events (stream or webhook), decrypted client-side |
   </Tab>
 
@@ -84,7 +84,7 @@ Every `/2/chat/*` and `/2/users/*/public_keys` route requires **user-context aut
 
 <Tabs>
   <Tab title="OAuth 2.0 (Recommended)">
-    Missing scopes return `403 missing-scopes` listing the missing values. There are no separate X Chat scopes — if your integration only reads and archives messages, `dm.write` is not needed (though `media.write` is still required to download chat attachments).
+    Missing scopes return `403 missing-scopes` listing the missing values. There are no separate X Chat scopes — if your integration only reads and archives messages, `dm.write` is not needed (though `media` is still required to download chat attachments).
 
     | Route group | Required OAuth 2.0 scopes |
     |:------------|:--------------------------|
@@ -92,11 +92,11 @@ Every `/2/chat/*` and `/2/users/*/public_keys` route requires **user-context aut
     | All other chat **reads** (conversation metadata, events, pinned messages, message requests, admin requests, invites, settings) and `GET /2/users/{id}/public_keys`, `GET /2/users/public_keys` | `dm.read`, `tweet.read`, `users.read` |
     | All chat **writes** (send, conversation keys, groups, members, admins, mute, archive, delete, read/unread, typing, settings, accept message request) and `POST /2/users/{id}/public_keys` | `dm.write`, `tweet.read`, `users.read` |
     | `POST /2/chat/conversations/group/initialize` | `dm.write` |
-    | **All four media routes:** `initialize`, `append`, `finalize`, **and `GET /2/chat/media/{id}/{media_hash_key}` (download)** | **`media.write`** |
+    | **All four media routes:** `initialize`, `append`, `finalize`, **and `GET /2/chat/media/{id}/{media_hash_key}` (download)** | **`media`** |
     | `POST /2/activity/subscriptions` for any `chat.*` event | `dm.read` |
 
     <Warning>
-    **Media download requires `media.write`, not `dm.read`.** Request `media.write` even if your integration only downloads attachments. Users who previously authorized legacy DMs without `media.write` must re-authorize.
+    **Media download requires `media`, not `dm.read`.** Request `media` even if your integration only downloads attachments. Users who previously authorized legacy DMs without `media` must re-authorize.
     </Warning>
 
     <Note>
@@ -106,7 +106,7 @@ Every `/2/chat/*` and `/2/users/*/public_keys` route requires **user-context aut
     **Recommended full scope set:**
 
     ```text
-    tweet.read users.read dm.read dm.write media.write offline.access
+    tweet.read users.read dm.read dm.write media offline.access
     ```
   </Tab>
 
@@ -119,8 +119,8 @@ Every `/2/chat/*` and `/2/users/*/public_keys` route requires **user-context aut
 
     | Original OAuth 1.0a token permission | Scopes granted on token exchange | Needs re-authorization for X Chat? |
     |:-------------------------------------|:---------------------------------|:-----------------------------------|
-    | **Read, Write and Direct Messages** | `dm.read`, `dm.write`, `media.write`, `offline.access` | No (no consent screen) |
-    | **Read and Write** | `media.write` only | Yes |
+    | **Read, Write and Direct Messages** | `dm.read`, `dm.write`, `media`, `offline.access` | No (no consent screen) |
+    | **Read and Write** | `media` only | Yes |
     | **Read** | Neither DM nor media scopes | Yes |
   </Tab>
 </Tabs>
@@ -141,7 +141,7 @@ Every `/2/chat/*` and `/2/users/*/public_keys` route requires **user-context aut
     | `POST /2/dm_conversations/{dm_conversation_id}/messages` | `POST /2/chat/conversations/{id}/messages` | Same as above. |
     | `POST /2/dm_conversations` (group) | `POST /2/chat/conversations/group/initialize` → `POST /2/chat/conversations/group` → `POST …/messages` | Two-step group create with per-member wrapped keys and 2 `action_signatures`. First message is a separate send. |
     | `DELETE /2/dm_events/{event_id}` | `POST /2/chat/conversations/{id}/messages/delete` | Batch `sequence_ids`, explicit `delete_for_all` / `delete_for_self`, signed `action_signatures`, requires conversation ID. |
-    | `GET /2/dm_conversations/media/{dm_id}/{media_id}/{resource_id}` | `GET /2/chat/media/{conversation_id}/{media_hash_key}` | Returns ciphertext (`application/octet-stream`); decrypt client-side with `decrypt_file`. Requires **`media.write`**. |
+    | `GET /2/dm_conversations/media/{dm_id}/{media_id}/{resource_id}` | `GET /2/chat/media/{conversation_id}/{media_hash_key}` | Returns ciphertext (`application/octet-stream`); decrypt client-side with `decrypt_file`. Requires **`media`**. |
     | `POST /2/media/upload` (DM media) | `POST /2/chat/media/upload/initialize` → `/{id}/append` → `/{id}/finalize` | Upload encrypted bytes in the v1 order (`initialize` → `encrypt_message` → `encrypt_file` → `append` → `finalize` → send). See [Media](/xchat/media). |
   </Tab>
 
@@ -234,7 +234,7 @@ If your app acts on behalf of users, use **[connected apps](/xchat/chat-xdk/conn
       </Step>
 
       <Step title="Have the user authorize via OAuth">
-        When the user authorizes your app with DM scopes, X automatically adds your app to `connected_apps` in `GET /2/users/{id}/public_keys` for that user. No user PIN or private key is ever collected.
+        When the user authorizes your app with DM scopes, X automatically adds your app to `connected_apps` in `GET /2/users/{id}/public_keys` for that user. Users who already have X Chat set up never hand over a PIN or private key. If the sending user hasn't set up X Chat yet, they open X Chat once on x.com or the X app and create a PIN, or you register a keypair and PIN for them (only on an account with no existing keys). Otherwise sends fail with `400 xchat-setup-required`.
       </Step>
 
       <Step title="Start, read, and send 1:1 messages">
@@ -381,7 +381,7 @@ Reference pages: [Real-time events](/xchat/real-time-events), [Get chat conversa
       </Step>
     </Steps>
 
-    - **Downloads:** `GET /2/chat/media/{conversation_id}/{media_hash_key}` requires `media.write` and returns ciphertext — decrypt with `decrypt_file` and cache downloads (rate-limited per account). Legacy DM media IDs return `404`. See [Media](/xchat/media).
+    - **Downloads:** `GET /2/chat/media/{conversation_id}/{media_hash_key}` requires `media` and returns ciphertext — decrypt with `decrypt_file` and cache downloads (rate-limited per account). Legacy DM media IDs return `404`. See [Media](/xchat/media).
   </Tab>
 
   <Tab title="History & message requests">
@@ -418,7 +418,7 @@ Reference pages: [Real-time events](/xchat/real-time-events), [Get chat conversa
 **Codebase & authentication**
 - [ ] Zero remaining calls to `/2/dm_events`, `/2/dm_conversations`, v1.1 `direct_messages/*`, `media_category=dm_*`, Account Activity DM webhooks, or XAA `dm.*` subscriptions.
 - [ ] User-context tokens on every `/2/chat/*` and `/2/users/*/public_keys` route; App-Only Bearer used **only** on `GET /2/activity/stream`.
-- [ ] OAuth 2.0 apps request `tweet.read users.read dm.read dm.write media.write offline.access` and verify media download succeeds (`media.write`). OAuth 1.0a apps have **"Read, Write and Direct Messages"** and a plan to move to OAuth 2.0 before March 31, 2027.
+- [ ] OAuth 2.0 apps request `tweet.read users.read dm.read dm.write media offline.access` and verify media download succeeds (`media`). OAuth 1.0a apps have **"Read, Write and Direct Messages"** and a plan to move to OAuth 2.0 before March 31, 2027.
 
 **Key management and security**
 - [ ] Key architecture chosen per [Handling private keys](/xchat/handling-private-keys): apps acting for users use [connected apps](/xchat/chat-xdk/connected-apps) instead of collecting PINs or private keys.
@@ -439,7 +439,7 @@ Reference pages: [Real-time events](/xchat/real-time-events), [Get chat conversa
 | HTTP / Error | Cause | Fix |
 |:-------------|:------|:----|
 | `400` `encryption-required` | Plaintext sent into a chat that can be encrypted (or a group). | Set up conversation keys if none exist (`POST /2/chat/conversations/{id}/keys`), then send encrypted with `chat-xdk`. |
-| `400` `xchat-setup-required` | Sending account has no X Chat keys yet. | Complete key setup for the sending account before sending. |
+| `400` `xchat-setup-required` | Sending account has no X Chat keys yet. | Have the user open X Chat once on x.com or the X app and create a PIN, or register a keypair and PIN for them (the account has no keys yet), then retry. See the [sending flowchart](#sending-flowchart-for-connected-users). |
 | `400` `recipient-xchat-setup-required` | Recipient has no X Chat keys (no unencrypted fallback). | Check recipients first with `GET /2/users/public_keys?ids=...` (or `user.fields=receives_your_chat`) and retry only after they set up X Chat. |
 | `400` `RECIPIENT_KEY_HAS_CHANGED` | A participant rotated keys, or a connected app was added or removed on either side of a 1:1 conversation. | Call `recoverSend` (`recipientKeyChanged`) in `chat-xdk` **v0.8.1+** (works in both connected-app and direct-account sessions for non-self 1:1s; or re-fetch `GET /2/users/{id}/public_keys` and rotate with `prepare_conversation_key_change`), post `request_body` to `POST /2/chat/conversations/{rest_conversation_id}/keys` with the user's OAuth token, then re-encrypt and retry. |
 | `400` `INVALID_IDENTITY_KEY_PAIR` | On `POST …/keys`, a participant's `public_key_version` changed. | Re-fetch `GET /2/users/{id}/public_keys`, rebuild with `prepare_conversation_key_change`, and retry once. |
@@ -448,7 +448,7 @@ Reference pages: [Real-time events](/xchat/real-time-events), [Get chat conversa
 | `401` Unauthorized | Missing, expired, or invalid user-context token. | Refresh the OAuth 2.0 access token and retry once. |
 | `403` `unencrypted-send-not-allowed` | Plaintext message refused by X Chat. | Send all messages encrypted with `chat-xdk`. |
 | `403` `unsupported-authentication` | App-Only Bearer token used on a chat or public-keys route. | Switch to an OAuth 2.0 (or OAuth 1.0a) user-context token. |
-| `403` `missing-scopes` | OAuth 2.0 token missing required scopes (often `media.write` on media download). | Prompt the user to re-authorize with the full scope set. |
+| `403` `missing-scopes` | OAuth 2.0 token missing required scopes (often `media` on media download). | Prompt the user to re-authorize with the full scope set. |
 | `403` `oauth1-permissions` | OAuth 1.0a app lacks **"Read, Write and Direct Messages"**. | Update app permission and reissue user tokens (or migrate to OAuth 2.0). |
 | `403` `message-request-not-supported` | Recipient does not follow you and has not accepted your messages. | Send the first message as a plain-text [message request](/xchat/migrate-from-legacy-dms/faq#can-i-start-a-chat-with-someone-who-doesnt-follow-me) (`content.message`, no conversation key). Do not retry the same request in a loop. |
 | `403` `recipient-not-messageable` | Permanent refusal: recipient's settings, closed inbox, system account, or block. | Treat as permanent; stop retrying. |
