@@ -11,12 +11,12 @@ Before encrypting or decrypting messages, you create a `Chat` instance, load pri
 
 ## Choose a key model
 
-Connected-app mode (added in Chat XDK **v0.8.0**, with non-self 1:1 conversation key creation and rotation added in **v0.8.1**) is the default path for apps acting on behalf of a user.
+Connected-app mode (added in Chat XDK **v0.8.0**, with non-self 1:1 key creation/rotation in **v0.8.1** and signed 1:1 actions, `prepareConversationDelete`, and group sends/actions in **v0.8.2**) is the default path for apps acting on behalf of a user.
 
 | Scenario | Recommended model | Tradeoff |
 |:---------|:------------------|:---------|
-| **App acting for a user (default)** | [Connected app](/xchat/chat-xdk/connected-apps): load the app owner's keys and pass `clientAppId` to `setIdentity` | You never ask the user for a PIN or private key, and revoking OAuth stops access cleanly. Supports non-self 1:1 conversations only. |
-| **Account or bot you own directly (alternative)** | Exported key blob (`exportKeys` and `importKeys`) stored in your own secret manager or HSM, with no `clientAppId` | Required for a self-hosted server for your own account, a project-owned bot, or actions outside connected-app 1:1 scope (groups and self-DMs). You protect and rotate the stored blob yourself. |
+| **App acting for a user (default)** | [Connected app](/xchat/chat-xdk/connected-apps): load the app owner's keys and pass `clientAppId` to `setIdentity` | You never ask the user for a PIN or private key, and revoking OAuth stops access cleanly. Supports non-self 1:1 conversations and (**v0.8.2+**) group sends and actions. |
+| **Account or bot you own directly (alternative)** | Exported key blob (`exportKeys` and `importKeys`) stored in your own secret manager or HSM, with no `clientAppId` | Required for a self-hosted server for your own account, a project-owned bot, self-DMs, or group operations not yet enabled on the X API for connected apps. You protect and rotate the stored blob yourself. |
 | **User-facing web or native chat UI (alternative)** | Secure key backup (`setup` and `unlock`) on the user's device, with no `clientAppId` | Private keys stay on the user's device and never touch your server. The user unlocks with their PIN after a reload or on a new device. |
 
 For full security guidance on keys and PINs, see [Handling private keys](/xchat/handling-private-keys).
@@ -393,7 +393,7 @@ If your app owner account (or a new bot or self-hosted account) has no registere
 
 `exportKeys` returns an opaque, unencrypted byte serialization of the loaded private keys. `importKeys` loads that exact blob back into a `Chat` instance.
 
-- Node servers use `@xdevplatform/chat-xdk-server`. Python, Go, Rust, C#, Java, and Ruby include `export_keys` and `import_keys` in their standard packages.
+- Node servers use `@xdevplatform/chat-xdk-server`. Python, Go, Rust, C#, Java, Ruby, and PHP include `export_keys` and `import_keys` in their standard packages.
 - Browser `@xdevplatform/chat-xdk` intentionally omits `exportKeys` and `importKeys` so page scripts cannot extract private keys from WebAssembly memory.
 - You cannot construct the blob from raw or PEM-encoded keys. Always generate keys with `generateKeypairs` or unlock them from secure key backup, then export with `exportKeys`.
 - Treat exported bytes like a root password. Store them only in a secret manager or HSM, never log them, and overwrite your local buffer after storing or importing.
@@ -459,3 +459,4 @@ When a session ends or a worker shuts down, clear key material and release nativ
 | C# | `using var chat = new Chat();` or `chat.Dispose()` |
 | Java | `try (Chat chat = new Chat()) { ... }` or `chat.close()` |
 | Ruby | `ChatXdk::Chat.open` with a block, or `chat.close` |
+| PHP | `$chat->close()` (also freed on destruction) |
