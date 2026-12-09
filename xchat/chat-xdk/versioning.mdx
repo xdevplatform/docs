@@ -1,0 +1,84 @@
+---
+title: "Chat XDK version compatibility policy"
+sidebarTitle: Versioning
+description: "How Chat XDK releases are numbered, what minor and patch releases can change, which version to install, how changes are announced, and how SDK versions work with the X Chat API."
+keywords: ["Chat XDK", "chat-xdk", "versioning", "version policy", "compatibility", "changelog", "upgrade", "breaking changes", "xdk_version"]
+---
+
+This page explains how Chat XDK releases are numbered, what each kind of release can change, and how Chat XDK versions work with the X Chat API.
+
+---
+
+## One version for every package
+
+Every Chat XDK package is built from the same Rust core and carries the same version number.
+
+| Language | Package | Where releases are published |
+|:---------|:--------|:-----------------------------|
+| **TypeScript and JavaScript** | `@xdevplatform/chat-xdk`, `@xdevplatform/chat-xdk-server` | npm |
+| **Python** | `chatxdk` | PyPI |
+| **Go** | `github.com/xdevplatform/chat-xdk/go/chatxdk` | Git tags `go/chatxdk/vX.Y.Z` |
+| **Rust** | `chat-xdk-core` | Git tags `vX.Y.Z` |
+| **C# and .NET** | `XDevPlatform.ChatXdk` | NuGet |
+| **Java** | `com.x:chatxdk` | `https://maven.x.com` (`0.8.0` and later), Maven Central (`0.7.x`) |
+| **Ruby** | `chat_xdk` | RubyGems |
+
+A version number identifies the same release in every package. For example, `0.8.1` of `chatxdk` and `v0.8.1` of the Go module are built from the same source.
+
+Not every release publishes every package. A release that changes only some languages publishes only those packages, so a registry can skip version numbers. For example, npm and PyPI go from `0.7.7` to `0.7.13`, because `0.7.8` through `0.7.12` changed other languages only.
+
+---
+
+## Version numbers before 1.0
+
+Chat XDK versions use the form `MAJOR.MINOR.PATCH`. The major version is still `0`, which means the API is not yet stable. So far, releases have followed this pattern:
+
+- **Minor releases** (for example, `0.7.13` to `0.8.0`) can include breaking changes. `0.7.0` changed the API in every language and came with a migration guide for each language. `0.8.0` added connected-app mode and changed how the default verification policy handles unencrypted messages.
+- **Patch releases** (for example, `0.8.0` to `0.8.1`) add APIs and supported platforms, and fix bugs. A fix can make validation or signature checks stricter. One patch release removed an API: `0.7.3` removed key export and import from the browser package to fix a security issue, and the changelog listed that removal under **Breaking changes**.
+
+New optional fields on params and result types are not breaking changes. Calls take a params object, and the Rust types are `#[non_exhaustive]`, so a release can add a field without breaking code that builds today.
+
+{/* PROPOSED: needs sign-off */}
+Until 1.0, a patch release does not remove or rename a public API, or change a default behavior, except to fix a security issue. All other breaking changes ship in a minor release.
+
+{/* PROPOSED: needs sign-off */}
+From 1.0, Chat XDK follows [Semantic Versioning](https://semver.org): breaking changes ship only in a new major version.
+
+---
+
+## Which version to use
+
+Install the latest release. The installation steps in these docs ask for Chat XDK **v0.8.1** or later, which you need for connected-app mode, including starting and rotating non-self 1:1 conversations.
+
+- **Pin an exact version.** Minor releases, and some patch releases, change behavior. Read the changelog before you upgrade.
+- **Fixes ship in new releases only.** No fix has been released for an older release line after a newer minor version shipped. To get a fix, upgrade to the latest release.
+- **Don't use retracted releases.** Go `v0.5.1` is retracted, so Go tooling skips it. Use `v0.5.2` or later.
+
+{/* PROPOSED: needs sign-off */}
+X supports the latest minor release line. When a new minor version ships, the previous minor release line keeps working with the X API until X announces otherwise, with advance notice.
+
+---
+
+## How changes are announced
+
+- **Changelog.** Every release from `0.7.0` on has an entry in the [Chat XDK changelog](https://github.com/xdevplatform/chat-xdk/blob/main/CHANGELOG.md), with sections such as **Added**, **Changed**, **Fixed**, **Security**, and **Breaking changes**. A release can't be published without its changelog entry.
+- **GitHub releases.** [Chat XDK releases](https://github.com/xdevplatform/chat-xdk/releases) list the changes in each release, and Go releases attach the prebuilt libraries.
+- **Migration guides.** A release with large breaking changes comes with a migration guide for each language. `0.7.0` was the first release with guides.
+- **Version notes in these docs.** Pages say which version added a feature, for example "added in Chat XDK v0.8.0".
+
+So far, breaking changes have been announced in the changelog when they ship. No API has been marked deprecated before removal.
+
+{/* PROPOSED: needs sign-off */}
+Before an API is removed, the changelog lists it under **Deprecated** for at least one minor release, and these docs mark it as deprecated. Security fixes can skip this step.
+
+---
+
+## Wire format and X API compatibility
+
+- **Every language produces the same output.** All packages share one core and are tested against the same test vectors, so a message encrypted with one language decrypts and verifies in any other language at the same version.
+- **Sends carry the Chat XDK version.** Every `SendPayload` includes `xdk_version`, and `requestBody` includes it too. Post `requestBody` as returned. X records the value. The X API doesn't currently reject a request because of its Chat XDK version, and it doesn't enforce a minimum version.
+- **The message format follows the X API.** The Chat XDK reads `GET /2/chat/features` to choose the format it sends messages in (see [Outbound feature-switch request](/xchat/chat-xdk/overview#outbound-feature-switch-request)). Releases from `0.7.0` read both formats. Releases before `0.7.0` can't verify messages in the newer format and report them as verification failures, so use `0.7.0` or later everywhere you read messages.
+- **New releases read messages from earlier releases.** The Chat XDK tests check that the current code reads messages sent by the released `0.5.0` and `0.5.2` packages.
+
+{/* PROPOSED: needs sign-off */}
+If the X API starts to require a minimum Chat XDK version, X announces the minimum version in the changelog and in these docs in advance. Requests from older versions then fail with an error that names the minimum version.
