@@ -33,20 +33,26 @@ Crypto is still: **Chat XDK** for keys and payloads; **X API** to create the gro
 4. `POST /2/chat/conversations/group` with the group members/admins, `conversation_key_version`, `conversation_participant_keys` (SDK **`encrypted_key`** → API **`encrypted_conversation_key`**), and **both** `action_signatures`. Validation failures come back as stable, human-readable messages, for example `"Too many members: adding these members would exceed the allowed group size."` or `"Cannot add all members: one or more of the requested members cannot be added to this conversation."`.
 5. Keep the **raw** conversation key and **version** for encrypt/decrypt.
 
-`prepare_group_create` signs the `title` and `avatar_url` you pass in and embeds them verbatim in the group-create event. The server matches those against your request, so the `group_name` / `group_avatar_url` values in the POST body must be **byte-identical** to what you passed the SDK; otherwise the call fails signature validation.
+`prepare_group_create` encrypts and signs any `title` you pass in and returns the full ready-to-post `request_body` (including `encrypted_title`, `conversation_key_version`, `conversation_participant_keys`, and both `action_signatures`). Post `request_body` verbatim to `POST /2/chat/conversations/group` so the server sees the exact signed bytes.
 
 <Tabs>
   <Tab title="Python">
     ```python
+    from chat_xdk import GroupCreateParams
+
     # chat has keys loaded and set_identity called (see Getting Started)
     prepared = chat.prepare_group_create(
-        member_public_keys,
-        group_id,  # g-prefixed id from POST /2/chat/conversations/group/initialize
-        member_ids, admin_ids, title="Project team",
+        GroupCreateParams(
+            public_keys=member_public_keys,
+            conversation_id=group_id,  # g-prefixed id from POST /2/chat/conversations/group/initialize
+            member_ids=member_ids,
+            admin_ids=admin_ids,
+            title="Project team",
+        )
     )
-    # POST /2/chat/conversations/group with group_members, group_admins,
-    # conversation_key_version, conversation_participant_keys, and BOTH
-    # entries of prepared["action_signatures"]
+    # POST prepared["request_body"] to /2/chat/conversations/group
+    # (includes group_members, group_admins, conversation_key_version,
+    # conversation_participant_keys, and BOTH action_signatures)
     ```
   </Tab>
   <Tab title="TypeScript">
@@ -57,7 +63,7 @@ Crypto is still: **Chat XDK** for keys and payloads; **X API** to create the gro
       conversationId: groupId, // g-prefixed id from POST /2/chat/conversations/group/initialize
       memberIds, adminIds, title: 'Project team',
     });
-    // prepared.actionSignatures has two entries; send both
+    // prepared.actionSignatures has two entries; post prepared.requestBody verbatim
     ```
   </Tab>
   <Tab title="Rust">
@@ -67,8 +73,8 @@ Crypto is still: **Chat XDK** for keys and payloads; **X API** to create the gro
         member_public_keys, &group_id, member_ids, admin_ids,
     );
     params.title = Some("Project team".into());
-    let prepared = chat.prepare_group_create(params)?;
-    // prepared.action_signatures has two entries; send both
+    let prepared = chat.prepare_group_create(&params)?;
+    // prepared.action_signatures has two entries; post prepared.request_body verbatim
     ```
   </Tab>
   <Tab title="Go">
@@ -116,51 +122,40 @@ Because `prepare_group_members_change` generates a **fresh** conversation key wr
 
 ## Encrypted group metadata
 
-Some conversation fields (for example display **name** or **avatar URL**) may arrive **encrypted** under the conversation key. That is **not** `encrypt_message`; it is the generic Chat XDK **`encrypt` / `decrypt`** pair (UTF-8 string in, base64 ciphertext out, with the **raw** conversation key).
-
-Whether a given field is stored encrypted is decided by the client that writes it: `prepare_group_create` signs and sends the title exactly as you provide it (the conversation key does not exist until that call generates it, so a create-time title cannot be encrypted under it). When you read a conversation whose fields are ciphertext, decrypt them with `decrypt` and the key version that was active when the field was written.
+Conversation fields such as `group_name` and `group_description` may arrive **encrypted** under the conversation key. When you read a conversation whose fields are ciphertext, decrypt them with **`decrypt`** (base64 ciphertext and the raw 32-byte conversation key in, UTF-8 string out). To update an encrypted group title or description, use `prepare_group_title_change` or `prepare_group_description_change` (see [Groups in Chat XDK](/xchat/chat-xdk/groups)), and for group avatar images use `encrypt_file_with_key` / `decrypt_file_with_key`.
 
 <Tabs>
   <Tab title="Python">
     ```python
-    # Decrypt a field from the conversation object (name may vary by API shape)
+    # Decrypt a field from the conversation object
     group_name = chat.decrypt(conversation["group_name"], raw_conv_key)
-
-    # Encrypt before update if your API accepts ciphertext metadata
-    encrypted_name = chat.encrypt("Project team", raw_conv_key)
     ```
   </Tab>
   <Tab title="TypeScript">
     ```typescript
     const groupName = chat.decrypt(conversation.groupName, rawConvKey);
-    const encryptedName = chat.encrypt('Project team', rawConvKey);
     ```
   </Tab>
   <Tab title="Rust">
     ```rust
     // conv_key: &XChatConversationKey from extract_conversation_keys / decrypt_conversation_key
     let group_name = chat.decrypt(&conversation_group_name_b64, &conv_key)?;
-    let encrypted_name = chat.encrypt("Project team", &conv_key)?;
     ```
   </Tab>
   <Tab title="Go">
     ```go
     groupName, err := chat.Decrypt(conversationGroupNameB64, rawConvKey)
-    encryptedName, err := chat.Encrypt("Project team", rawConvKey)
     _ = groupName
-    _ = encryptedName
     ```
   </Tab>
   <Tab title="C#">
     ```csharp
     string groupName = chat.Decrypt(conversationGroupNameB64, rawConvKey);
-    string encryptedName = chat.Encrypt("Project team", rawConvKey);
     ```
   </Tab>
   <Tab title="Java">
     ```java
     String groupName = chat.decrypt(conversationGroupNameB64, rawConvKey);
-    String encryptedName = chat.encrypt("Project team", rawConvKey);
     ```
   </Tab>
 </Tabs>
