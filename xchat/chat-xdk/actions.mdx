@@ -1,8 +1,8 @@
 ---
 title: "Sign read receipts, deletes, settings, and utilities"
 sidebarTitle: Read receipts and other actions
-description: "Prepare signed read receipts, message deletes, disappearing message timers, mute, archive, and screen-capture settings, plus low-level signing and utility helpers."
-keywords: ["prepareMarkConversationRead", "prepareMessageDelete", "prepareMessageTtlChange", "prepareConversationMute", "prepareConversationArchive", "prepareScreenCapture", "ChatXdkUtilities", "v0.8.0"]
+description: "Prepare signed read receipts, message and conversation deletes, disappearing message timers, mute, archive, and screen-capture settings, plus low-level signing and utility helpers."
+keywords: ["prepareMarkConversationRead", "prepareMessageDelete", "prepareConversationDelete", "prepareMessageTtlChange", "prepareConversationMute", "prepareConversationArchive", "prepareScreenCapture", "ChatXdkUtilities", "v0.8.0"]
 ---
 
 Beyond encrypted messages and group changes, X Chat requires signed action payloads for read receipts, message deletes, and conversation settings. Each prepare method returns a `PreparedAction` with `actionSignatures`, `restConversationId`, and a ready-to-post `requestBody` (added in Chat XDK **v0.8.0**).
@@ -100,19 +100,19 @@ On a direct-account session (without `clientAppId`), post `readAction.requestBod
 
 ---
 
-## Delete messages (direct-account sessions only)
+## Delete messages
 
-`prepareMessageDelete` requires a direct-account `Chat` session **without** `clientAppId`. Calling it in connected-app mode throws `InvalidInput`.
+`prepareMessageDelete` works in both connected-app mode (for non-self 1:1 conversations, using `prepareMessageDeleteAsync` / `PrepareMessageDeleteAsync` in JS and .NET when `resolvePublicKeys` is configured) and direct-account sessions (for groups and 1:1 conversations). In connected-app mode, groups, self-DMs, and bare user IDs throw `InvalidInput`.
 
 Call `prepareMessageDelete` with `conversationId`, `sequenceIds` (a non-empty list of message sequence IDs), and `deleteForAll`:
 
-- Set `deleteForAll: true` to delete your own messages for all participants.
-- Set `deleteForAll: false` to delete messages from your own view only.
+- Set `deleteForAll: true` to delete the sender's own messages for all participants.
+- Set `deleteForAll: false` to delete messages from the sender's own view only.
 
 No conversation key is needed because deletes are signed, not encrypted. Post `action.requestBody` to `POST /2/chat/conversations/${action.restConversationId}/messages/delete`.
 
 ```typescript
-const del = chat.prepareMessageDelete({
+const del = await appChat.prepareMessageDeleteAsync({
   conversationId,
   sequenceIds: [messageSequenceId],
   deleteForAll: true,
@@ -126,9 +126,28 @@ await xApi.post(
 
 ---
 
-## Manage conversation settings (direct-account sessions only)
+## Delete a conversation
 
-None of the conversation-settings prepare methods are supported in connected-app mode. Calling them on a session with `clientAppId` throws `InvalidInput`. Use a direct-account `Chat` session without `clientAppId`.
+`prepareConversationDelete` signs deleting a conversation for the signer alone, in both connected-app mode (for non-self 1:1 conversations, using `prepareConversationDeleteAsync` / `PrepareConversationDeleteAsync` in JS and .NET) and direct-account sessions (for groups and 1:1 conversations). In connected-app mode, groups, self-DMs, and bare user IDs throw `InvalidInput`.
+
+Post `action.requestBody` to `POST /2/chat/conversations/${action.restConversationId}/delete`.
+
+```typescript
+const delConv = await appChat.prepareConversationDeleteAsync({
+  conversationId,
+});
+
+await xApi.post(
+  `/2/chat/conversations/${delConv.restConversationId}/delete`,
+  delConv.requestBody,
+);
+```
+
+---
+
+## Manage conversation settings
+
+Conversation-settings prepare methods work in both connected-app mode (for non-self 1:1 conversations, using the `*Async` variants in JS and .NET when `resolvePublicKeys` is configured) and direct-account sessions (for groups and 1:1 conversations). In connected-app mode, groups, self-DMs, and bare user IDs throw `InvalidInput`.
 
 | Method | Parameters | HTTP method and path | Notes |
 |:-------|:-----------|:---------------------|:------|
