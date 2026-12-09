@@ -2,7 +2,7 @@
 title: "X Chat migration FAQ"
 sidebarTitle: Partner FAQ
 description: "Answers to the questions partners ask most about moving from legacy Direct Messages to the X Chat API: timeline, sign-in and permissions, connected apps and keys, events and endpoints, and common errors."
-keywords: ["X Chat FAQ", "X Chat migration FAQ", "X Chat partner FAQ", "legacy DM migration", "Direct Messages to X Chat", "X Chat PIN", "X Chat keys", "connected apps", "no X Chat keys", "app-owner key", "OAuth 1.0a X Chat", "chat-xdk"]
+keywords: ["X Chat FAQ", "X Chat migration FAQ", "X Chat partner FAQ", "legacy DM migration", "Direct Messages to X Chat", "X Chat PIN", "X Chat keys", "connected apps", "no X Chat keys", "app-owner key", "OAuth 1.0a X Chat", "X Chat message requests", "chat-xdk"]
 ---
 
 import { FaqSearch } from '/snippets/faq-search.mdx';
@@ -352,7 +352,20 @@ Existing DM subscriptions do not carry chat events, so create new subscriptions 
 <div className="x-faq-item" id="our-bot-only-replies-to-messages-do-we-need-to-do-anything-to-start-conversations">
 <div className="x-faq-q">Our bot only replies to messages. Do we need to do anything to start conversations?</div>
 
-If you only reply to messages people send you, send your replies encrypted with `chat-xdk` — nothing else is required. To start a new 1:1 conversation yourself, set up the conversation key first with `POST /2/chat/conversations/{recipient_id}/keys`, then send.
+If you only reply to messages people send you, send your replies encrypted with `chat-xdk` — nothing else is required. To start a new 1:1 conversation yourself, set up the conversation key first with `POST /2/chat/conversations/{recipient_id}/keys`, then send. If the recipient doesn't follow you and hasn't accepted your messages, send a [message request](#can-i-start-a-chat-with-someone-who-doesnt-follow-me) instead.
+
+</div>
+
+<div className="x-faq-item" id="can-i-start-a-chat-with-someone-who-doesnt-follow-me">
+<div className="x-faq-q">Can I start a chat with someone who doesn't follow me?</div>
+
+**Yes, with a message request.** Message requests are available to Enterprise apps. When the recipient doesn't follow you and hasn't accepted your messages, send the first message as plain text with `content.message` on [`POST /2/chat/conversations/{id}/messages`](/x-api/chat/send-chat-message). Don't set up a conversation key first. The response includes `"is_message_request": true`, and the message lands in the recipient's message requests. Once the recipient accepts, the conversation is trusted, and you send encrypted with `chat-xdk` as usual.
+
+- **Sender setup:** The sending account needs X Chat set up; otherwise the send returns HTTP `400 xchat-setup-required`.
+- **1:1 only:** Group chats don't support message requests.
+- **Trusted conversations:** Conversations that are already trusted still need encryption, so plain text returns HTTP `400 encryption-required`.
+- **Limits:** The usual daily limits on message requests apply.
+- **Recipients you can't message:** If the recipient's settings don't allow messages from you, or they've blocked you, the send returns HTTP `403 recipient-not-messageable`.
 
 </div>
 
@@ -404,7 +417,7 @@ Python, JavaScript/TypeScript (browser, plus `@xdevplatform/chat-xdk-server` for
 <div className="x-faq-item" id="can-i-send-plain-text-through-the-x-chat-api">
 <div className="x-faq-q">Can I send plain text through the X Chat API?</div>
 
-**No.** Send all messages encrypted with `chat-xdk`. Plaintext messages are refused with HTTP `403 unencrypted-send-not-allowed`. HTTP `400 encryption-required` means the chat can be encrypted: set up conversation keys if none exist, then send encrypted.
+**Only for a message request.** The first message to someone who doesn't follow you and hasn't accepted your messages is sent as plain text (see [Can I start a chat with someone who doesn't follow me?](#can-i-start-a-chat-with-someone-who-doesnt-follow-me)). Send all other messages encrypted with `chat-xdk`. Plaintext messages are refused with HTTP `403 unencrypted-send-not-allowed`. HTTP `400 encryption-required` means the chat can be encrypted: set up conversation keys if none exist, then send encrypted.
 
 </div>
 
@@ -418,16 +431,16 @@ HTTP `400 xchat-setup-required` means the sending account has no X Chat keys yet
 <div className="x-faq-item" id="why-does-key-setup-post-2-chat-conversations-id-keys-return-403">
 <div className="x-faq-q">Why does conversation key setup return 403?</div>
 
-You can start an encrypted 1:1 only when both accounts have X Chat keys **and** the recipient follows you, you have messaged each other before, or they accepted a message request from you. Being verified, or the recipient allowing messages from everyone, does not change this.
+You can start an encrypted 1:1 only when both accounts have X Chat keys **and** the recipient follows you, you have messaged each other before, or they accepted a message request from you. Being verified, or the recipient allowing messages from everyone, does not change this. To reach someone who doesn't follow you yet, skip key setup and send a [message request](#can-i-start-a-chat-with-someone-who-doesnt-follow-me) instead.
 
-The same `403` also appears while either account still has an active legacy DM connection through an app on the legacy DM allowlist (see [Testing before cutover](/xchat/migrate-from-legacy-dms#testing-before-cutover)). Treat this `403` as permanent for that pair and do not retry it in a loop.
+The same `403` also appears while either account still has an active legacy DM connection through an app on the legacy DM allowlist (see [Testing before cutover](/xchat/migrate-from-legacy-dms#testing-before-cutover)). In either case, do not retry key setup in a loop.
 
 </div>
 
 <div className="x-faq-item" id="what-do-message-request-not-supported-and-recipient-not-messageable-mean">
 <div className="x-faq-q">What do the message-request-not-supported and recipient-not-messageable errors mean?</div>
 
-HTTP `403 message-request-not-supported` means the recipient does not follow you and has not accepted your messages, so you cannot start a chat with them. HTTP `403 recipient-not-messageable` is permanent: their settings or a block prevent messaging. HTTP `503 chat-permissions-unavailable` is temporary, so retry with backoff.
+HTTP `403 message-request-not-supported` means the recipient does not follow you and has not accepted your messages. You can still start a chat with them: send the first message as a [message request](#can-i-start-a-chat-with-someone-who-doesnt-follow-me). HTTP `403 recipient-not-messageable` is permanent: their settings don't allow messages from you, or they've blocked you. HTTP `503 chat-permissions-unavailable` is temporary, so retry with backoff.
 
 Message requests you receive are listed at `GET /2/chat/message_requests`. Replying does not accept a request — call `POST /2/chat/message_requests/{id}/accept`.
 

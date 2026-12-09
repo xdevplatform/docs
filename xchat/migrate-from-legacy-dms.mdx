@@ -137,7 +137,7 @@ Every `/2/chat/*` and `/2/users/*/public_keys` route requires **user-context aut
     | `GET /2/dm_conversations/with/{participant_id}/dm_events` | `GET /2/chat/conversations/{participant_id}/events` | `max_results` is 1–100 with **default 10** (legacy default was 100). Always include `meta.conversation_key_events` in `decrypt_events`. |
     | `GET /2/dm_conversations/{id}/dm_events` | `GET /2/chat/conversations/{id}/events` | Use hyphenated `A-B` in URL paths (never colon `A:B`). Group IDs use `g…`. |
     | `GET /2/dm_events/{event_id}` | *No equivalent* | No lookup by event ID. Persist events from [Real-time events](/xchat/real-time-events) or page `…/events`. |
-    | `POST /2/dm_conversations/with/{participant_id}/messages` | `POST /2/chat/conversations/{participant_id}/keys` *(first contact only)* → `POST /2/chat/conversations/{participant_id}/messages` | Body is an SDK-encrypted, signed payload. Returns `201` with `encoded_message_event`. Recipient must have X Chat keys. |
+    | `POST /2/dm_conversations/with/{participant_id}/messages` | `POST /2/chat/conversations/{participant_id}/keys` *(first contact only)* → `POST /2/chat/conversations/{participant_id}/messages` | Body is an SDK-encrypted, signed payload. Returns `201` with `encoded_message_event`. Recipient must have X Chat keys. To reach a recipient who doesn't follow you and hasn't accepted your messages, skip `…/keys` and send a plain-text [message request](/xchat/migrate-from-legacy-dms/faq#can-i-start-a-chat-with-someone-who-doesnt-follow-me) with `content.message`. |
     | `POST /2/dm_conversations/{dm_conversation_id}/messages` | `POST /2/chat/conversations/{id}/messages` | Same as above. |
     | `POST /2/dm_conversations` (group) | `POST /2/chat/conversations/group/initialize` → `POST /2/chat/conversations/group` → `POST …/messages` | Two-step group create with per-member wrapped keys and 2 `action_signatures`. First message is a separate send. |
     | `DELETE /2/dm_events/{event_id}` | `POST /2/chat/conversations/{id}/messages/delete` | Batch `sequence_ids`, explicit `delete_for_all` / `delete_for_self`, signed `action_signatures`, requires conversation ID. |
@@ -298,7 +298,7 @@ If your app acts on behalf of users, use **[connected apps](/xchat/chat-xdk/conn
 
     **Mandatory 1:1 conversation key setup (first contact only)**
 
-    If your bot only replies to inbound messages, skip this step and reply encrypted with `chat-xdk`. To initiate a new 1:1 conversation with no key yet:
+    If your bot only replies to inbound messages, skip this step and reply encrypted with `chat-xdk`. If the recipient doesn't follow you and hasn't accepted your messages, skip this step and send a [message request](/xchat/migrate-from-legacy-dms/faq#can-i-start-a-chat-with-someone-who-doesnt-follow-me) instead. To initiate a new 1:1 conversation with no key yet:
 
     <Steps>
       <Step title="Fetch and verify both participants' keys">
@@ -350,6 +350,7 @@ If your app acts on behalf of users, use **[connected apps](/xchat/chat-xdk/conn
     - First messages from non-followers land in `GET /2/chat/message_requests`, not `/2/chat/conversations`. It allows at most **75 requests per 15 minutes** for each user on each app, whatever your access package allows. Your access package can set a lower limit; the lower of the two applies. Honor `retry-after` on a `429`.
     - Calling `GET /2/chat/message_requests/{id}` has a side effect — it marks messages delivered (like opening the request in the X app).
     - **Replying does not accept a request** — call `POST /2/chat/message_requests/{id}/accept`.
+    - **Sending a message request (Enterprise apps):** To reach someone who doesn't follow you and hasn't accepted your messages, send the first message as plain text with `content.message` on [`POST /2/chat/conversations/{id}/messages`](/x-api/chat/send-chat-message), without setting up a conversation key. The response includes `"is_message_request": true`. Once the recipient accepts, the conversation is trusted and you send encrypted with `chat-xdk` as usual. Message requests are 1:1 only, the sending account needs X Chat set up (`400 xchat-setup-required`), and the usual daily limits on message requests apply. See [Can I start a chat with someone who doesn't follow me?](/xchat/migrate-from-legacy-dms/faq#can-i-start-a-chat-with-someone-who-doesnt-follow-me)
   </Tab>
 
   <Tab title="Rate limits, SDK & spec caveats">
@@ -403,9 +404,9 @@ If your app acts on behalf of users, use **[connected apps](/xchat/chat-xdk/conn
 | `403` `unsupported-authentication` | App-Only Bearer token used on a chat or public-keys route. | Switch to an OAuth 2.0 (or OAuth 1.0a) user-context token. |
 | `403` `missing-scopes` | OAuth 2.0 token missing required scopes (often `media.write` on media download). | Prompt the user to re-authorize with the full scope set. |
 | `403` `oauth1-permissions` | OAuth 1.0a app lacks **"Read, Write and Direct Messages"**. | Update app permission and reissue user tokens (or migrate to OAuth 2.0). |
-| `403` `message-request-not-supported` | Recipient does not follow you and has not accepted your messages. | Do not retry in a loop. |
+| `403` `message-request-not-supported` | Recipient does not follow you and has not accepted your messages. | Send the first message as a plain-text [message request](/xchat/migrate-from-legacy-dms/faq#can-i-start-a-chat-with-someone-who-doesnt-follow-me) (`content.message`, no conversation key). Do not retry the same request in a loop. |
 | `403` `recipient-not-messageable` | Permanent refusal: recipient's settings, closed inbox, system account, or block. | Treat as permanent; stop retrying. |
-| `403` on `POST …/keys` | Recipient cannot receive encrypted 1:1s (needs keys + follow/prior chat/accepted request), **or** either side still has an active legacy DM connection via an allowlisted app. | Treat as permanent for that pair — do **not** retry in a loop or register new keys. See [Testing before cutover](#testing-before-cutover). |
+| `403` on `POST …/keys` | Recipient cannot receive encrypted 1:1s (needs keys + follow/prior chat/accepted request), **or** either side still has an active legacy DM connection via an allowlisted app. | Do **not** retry in a loop or register new keys. If the recipient doesn't follow you, send a [message request](/xchat/migrate-from-legacy-dms/faq#can-i-start-a-chat-with-someone-who-doesnt-follow-me) instead. See [Testing before cutover](#testing-before-cutover). |
 | `404` on chat media / conversation / accept | Attachment deleted or legacy DM media ID used; conversation missing or not a member; no pending message request. | Treat as permanent — do not retry. |
 | `429` Too Many Requests | Rate limit hit (commonly from polling every conversation on `/events`, or re-registering public keys). | Wait for `retry-after` / `x-rate-limit-reset`. Use webhooks/stream + `?start_time=` on `/conversations` instead of polling every conversation. |
 | `503` `chat-permissions-unavailable` (or timeout) | Temporary backend unavailability or large `/conversations` page timeout. | Retry with backoff, **reusing the exact same encrypted send payload**. Step down `max_results` on `/conversations`. |
