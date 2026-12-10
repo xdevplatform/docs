@@ -301,7 +301,8 @@ flowchart TD
     G -- "#quot;encrypted#quot;" --> H[Create the conversation key with the Chat XDK v0.8.1+]
     H --> F
     F --> F1([Lands in the recipient's main inbox])
-    G -- anything else --> I["Send plain text as a message request:<br/>POST /2/chat/conversations/:id/messages with content.message<br/>Don't create a conversation key"]
+    G -- "#quot;unencrypted#quot;" --> I["Send plain text as a message request:<br/>POST /2/chat/conversations/:id/messages with content.message<br/>Don't create a conversation key"]
+    G -- "#quot;none#quot;" --> N([Can't message them: 403 recipient-not-messageable])
     I --> I1(["Response has is_message_request: true.<br/>Lands in the recipient's message requests.<br/>Daily message request limits apply"])
     I1 --> J{Recipient accepts?}
     J -- Yes --> G
@@ -312,22 +313,26 @@ Reference pages: [Send a chat message](/x-api/chat/send-chat-message), [Accept a
 
 ### Receiving flowchart for connected users
 
-Use this flowchart to handle an X Chat event for a connected user, whether it arrives by webhook or from `GET /2/chat/conversations/{id}/events`.
+Use this flowchart to handle an incoming X Chat message for a connected user. `chat.received` webhooks and streams deliver **encrypted** X Chat messages only — plain-text message requests do **not** arrive on `chat.received` (read them via `GET /2/chat/message_requests` and `GET /2/chat/message_requests/{id}`, or via `dm.received` while legacy DM events remain active). Older unencrypted legacy messages appear when paging `GET /2/chat/conversations/{id}/events`.
 
 ```mermaid
 flowchart TD
-    A([X Chat event arrives for a connected user<br/>webhook or GET conversation events]) --> B{Is the message encrypted?}
-    B -- No --> C[Plain text: an older legacy DM<br/>or a message request. Read it as is]
-    C --> C1{Is it a message request<br/>you want to answer?}
+    A([Incoming message for a connected user]) --> S{Where did you read it?}
+    S -- "chat.received webhook/stream<br/>(encrypted messages only)" --> D[Pass the event to the Chat XDK to decrypt]
+    S -- "GET /2/chat/message_requests<br/>(or dm.received while active)" --> MR[Plain-text message request.<br/>Read it as is]
+    MR --> C1{Want to answer it?}
     C1 -- Yes --> C2[Accept it first:<br/>POST /2/chat/message_requests/:id/accept<br/>then reply using the send flow]
     C1 -- No --> Z([Done])
-    B -- Yes --> D[Pass the event to the Chat XDK to decrypt]
+    S -- "GET /2/chat/conversations/:id/events" --> B{Is the message encrypted?}
+    B -- No --> C[Plain text: older legacy DM<br/>or unaccepted message request]
+    C --> C1
+    B -- Yes --> D
     D --> E{Was the conversation started or its key<br/>rotated after the user connected your app?}
     E -- Yes --> F([The Chat XDK decrypts it with your app owner's keys.<br/>Nothing else to do])
     E -- No --> G([Can't be decrypted: the key was never shared with your app.<br/>Known limitation we're working on])
 ```
 
-Reference pages: [Real-time events](/xchat/real-time-events), [Get chat conversation events](/x-api/chat/get-chat-conversation-events), [Accept a chat message request](/x-api/chat/accept-a-chat-message-request), and [Connected apps](/xchat/chat-xdk/connected-apps). To reply, follow the [sending flowchart](#sending-flowchart-for-connected-users).
+Reference pages: [Real-time events](/xchat/real-time-events), [Get chat conversation events](/x-api/chat/get-chat-conversation-events), [Get chat message requests](/x-api/chat/get-chat-message-requests), [Accept a chat message request](/x-api/chat/accept-a-chat-message-request), and [Connected apps](/xchat/chat-xdk/connected-apps). To reply, follow the [sending flowchart](#sending-flowchart-for-connected-users).
 
 ---
 
