@@ -115,7 +115,11 @@ JavaScript uses camelCase event types (`message`); other bindings use `"Message"
             chat.decrypt_events(DecryptEventsParams([p["conversation_key_change_event"]]))
         ev = chat.decrypt_event(DecryptEventParams(p["encoded_event"]))
         if ev["type"] == "Message":
-            print(ev["sender_id"], ev["content"]["text"])
+            if p.get("is_message_request"):
+                # Plain-text message request: accept via POST /2/chat/message_requests/{id}/accept before replying
+                handle_message_request(p["conversation_id"], ev)
+            else:
+                print(ev["sender_id"], ev["content"]["text"])
     ```
   </Tab>
   <Tab title="TypeScript">
@@ -133,14 +137,19 @@ JavaScript uses camelCase event types (`message`); other bindings use `"Message"
       }
       const ev = chat.decryptEvent({ eventB64: p.encoded_event });
       if (ev.type === 'message') {
-        console.log(ev.senderId, ev.content.text);
+        if (p.is_message_request) {
+          // Plain-text message request: accept via POST /2/chat/message_requests/{id}/accept before replying
+          await handleMessageRequest(p.conversation_id, ev);
+        } else {
+          console.log(ev.senderId, ev.content.text);
+        }
       }
     }
     ```
   </Tab>
   <Tab title="Rust">
     ```rust
-    use chat_xdk_core::{DecryptEventParams, DecryptEventsParams};
+    use chat_xdk_core::{DecryptEventParams, DecryptEventsParams, Event};
 
     // chat has keys loaded and set_identity called (see Getting Started)
     chat.set_cache_keys(true);
@@ -152,6 +161,14 @@ JavaScript uses camelCase event types (`message`); other bindings use `"Message"
     }
     // Decrypt with the cached conversation key; verify against the stored signing keys
     let event = chat.decrypt_event(&DecryptEventParams::new(encoded_event, Default::default()))?;
+    if let Event::Message(msg) = event {
+        if is_message_request {
+            // Plain-text message request: accept via POST /2/chat/message_requests/{id}/accept before replying
+            handle_message_request(&conversation_id, &msg);
+        } else {
+            println!("{}", msg.text().unwrap_or(""));
+        }
+    }
     ```
   </Tab>
   <Tab title="Go">
@@ -167,7 +184,12 @@ JavaScript uses camelCase event types (`message`); other bindings use `"Message"
     // Decrypt with the cached conversation key; verify against the stored signing keys
     event, err := chat.DecryptEvent(chatxdk.DecryptEventParams{EventB64: encodedEvent})
     if err == nil && event.Type == "Message" {
-        fmt.Println(event.AsMessage().Text())
+        if payload.IsMessageRequest {
+            // Plain-text message request: accept via POST /2/chat/message_requests/{id}/accept before replying
+            handleMessageRequest(payload.ConversationID, event.AsMessage())
+        } else {
+            fmt.Println(event.AsMessage().Text())
+        }
     }
     ```
   </Tab>
@@ -185,7 +207,17 @@ JavaScript uses camelCase event types (`message`); other bindings use `"Message"
     // Decrypt with the cached conversation key; verify against the stored signing keys
     var evt = chat.DecryptEvent(new DecryptEventParams(encodedEvent));
     if (evt.GetProperty("type").GetString() == "Message")
-        Console.WriteLine(evt.GetProperty("content").GetProperty("text").GetString());
+    {
+        if (isMessageRequest)
+        {
+            // Plain-text message request: accept via POST /2/chat/message_requests/{id}/accept before replying
+            await HandleMessageRequestAsync(conversationId, evt);
+        }
+        else
+        {
+            Console.WriteLine(evt.GetProperty("content").GetProperty("text").GetString());
+        }
+    }
     ```
   </Tab>
   <Tab title="Java">
@@ -201,7 +233,12 @@ JavaScript uses camelCase event types (`message`); other bindings use `"Message"
     // Decrypt with the cached conversation key; verify against the stored signing keys
     JsonNode evt = chat.decryptEvent(new DecryptEventParams(encodedEvent));
     if ("Message".equals(evt.path("type").asText())) {
-        System.out.println(evt.path("content").path("text").asText());
+        if (isMessageRequest) {
+            // Plain-text message request: accept via POST /2/chat/message_requests/{id}/accept before replying
+            handleMessageRequest(conversationId, evt);
+        } else {
+            System.out.println(evt.path("content").path("text").asText());
+        }
     }
     ```
   </Tab>
@@ -218,7 +255,12 @@ JavaScript uses camelCase event types (`message`); other bindings use `"Message"
     # Decrypt with the cached conversation key; verify against the stored signing keys
     ev = chat.decrypt_event(ChatXdk::DecryptEventParams.new(event_b64: encoded_event))
     if ev["type"] == "Message"
-      puts "#{ev['sender_id']}: #{ev.dig('content', 'text')}"
+      if payload["is_message_request"]
+        # Plain-text message request: accept via POST /2/chat/message_requests/{id}/accept before replying
+        handle_message_request(payload["conversation_id"], ev)
+      else
+        puts "#{ev['sender_id']}: #{ev.dig('content', 'text')}"
+      end
     end
     ```
   </Tab>
@@ -238,7 +280,12 @@ JavaScript uses camelCase event types (`message`); other bindings use `"Message"
     // Decrypt with the cached conversation key; verify against the stored signing keys
     $ev = $chat->decryptEvent(new DecryptEventParams($encodedEvent));
     if (($ev['type'] ?? null) === 'Message') {
-        echo ($ev['sender_id'] ?? '') . ': ' . ($ev['content']['text'] ?? '') . "\n";
+        if (!empty($payload['is_message_request'])) {
+            // Plain-text message request: accept via POST /2/chat/message_requests/{id}/accept before replying
+            handleMessageRequest($payload['conversation_id'], $ev);
+        } else {
+            echo ($ev['sender_id'] ?? '') . ': ' . ($ev['content']['text'] ?? '') . "\n";
+        }
     }
     ```
   </Tab>
