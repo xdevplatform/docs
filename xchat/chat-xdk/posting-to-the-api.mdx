@@ -212,6 +212,27 @@ The examples below show the default connected-app setup (`appChat` configured wi
     end
     ```
   </Tab>
+  <Tab title="PHP">
+    ```php
+    use XDevPlatform\ChatXdk\Chat;
+    use XDevPlatform\ChatXdk\EncryptMessageParams;
+    use XDevPlatform\ChatXdk\ImportKeysParams;
+    use XDevPlatform\ChatXdk\SetIdentityParams;
+
+    $appChat = new Chat();
+    $appChat->setResolvePublicKeys($resolvePublicKeys);
+    $appChat->importKeys(new ImportKeysParams($appOwnerKeyBytes, signingKeyVersion: $appOwnerKeyVersion));
+    $appChat->setIdentity(new SetIdentityParams($appOwnerId, $appOwnerKeyVersion, clientAppId: $clientAppId));
+
+    $payload = $appChat->encryptMessage(
+        new EncryptMessageParams("{$peerId}:{$connectedUserId}", 'Hello!'),
+    );
+    $xApiAsUser->post(
+        "/2/chat/conversations/{$payload->restConversationId}/messages",
+        $payload->requestBody,
+    );
+    ```
+  </Tab>
 </Tabs>
 
 When a connected-app session (Chat XDK **v0.8.1+**) or a direct-account session starts or rotates a non-self 1:1 conversation with `prepareConversationKeyChangeAsync`, post `prep.requestBody` verbatim to `/2/chat/conversations/${prep.restConversationId}/keys` so `connected_app_conversation_keys` is included automatically (in connected-app mode, post with the connected user's OAuth token):
@@ -236,8 +257,8 @@ Every send and prepare method maps to one X Chat API endpoint and builds the exa
 |:-----------|:------------|:---------|:--------------------------------|
 | `encryptMessage`, `encryptReply`, `encryptForward`, `encryptAddReaction`, `encryptRemoveReaction`, `encryptEdit` | `SendPayload` | `POST /2/chat/conversations/{restConversationId}/messages` | `message_id`, `encoded_message_create_event`, `encoded_message_event_signature`, `xdk_version` |
 | `prepareConversationKeyChange` | `PreparedConversationChange` | `POST /2/chat/conversations/{restConversationId}/keys` | `conversation_key_version`, `conversation_participant_keys`, `action_signatures`, plus `connected_app_conversation_keys` on non-self 1:1s when present |
-| `prepareGroupCreate` | `PreparedConversationChange` | `POST /2/chat/conversations/group` | `conversation_id`, `conversation_key_version`, `conversation_participant_keys`, `group_members`, optional `group_admins`, optional `group_name`, `action_signatures` |
-| `prepareGroupMembersChange` | `PreparedConversationChange` | `POST /2/chat/conversations/{restConversationId}/members` | `user_ids`, `conversation_key_version`, `conversation_participant_keys`, optional `encrypted_title`, optional `encrypted_avatar_url`, `action_signatures` |
+| `prepareGroupCreate` | `PreparedConversationChange` | `POST /2/chat/conversations/group` | `conversation_id`, `conversation_key_version`, `conversation_participant_keys`, `group_members`, optional `group_admins`, optional `group_name`, optional `ttl_msec`, `action_signatures` |
+| `prepareGroupMembersChange` | `PreparedConversationChange` | `POST /2/chat/conversations/{restConversationId}/members` | `user_ids`, `conversation_key_version`, `conversation_participant_keys`, optional `encrypted_title`, optional `encrypted_description`, optional `encrypted_avatar_url`, `action_signatures` |
 | `prepareGroupMembersRemove` | `PreparedConversationChange` | `POST /2/chat/conversations/{restConversationId}/members/remove` | `user_ids`, `action_signatures`, `group_key_rotation_data` (containing `conversation_key_version`, `conversation_participant_keys`, and optional `encrypted_title` and `encrypted_description`) |
 | `prepareGroupTitleChange` | `PreparedGroupMetadataChange` | `PUT /2/chat/conversations/{restConversationId}` | `modified_fields` (`["group_name"]`), `conversation_key_version`, `group_name`, `action_signatures` |
 | `prepareGroupDescriptionChange` | `PreparedGroupMetadataChange` | `PUT /2/chat/conversations/{restConversationId}` | `modified_fields` (`["group_description"]`), `conversation_key_version`, `group_description`, `action_signatures` |
@@ -254,7 +275,7 @@ Every send and prepare method maps to one X Chat API endpoint and builds the exa
 | `prepareMessageTtlChange` | `PreparedAction` | `PUT /2/chat/conversations/{restConversationId}/message_ttl` | `message_ttl_ms` (string), `action_signatures` |
 | `prepareMessageTtlRemove` | `PreparedAction` | `POST /2/chat/conversations/{restConversationId}/message_ttl/remove` | `action_signatures` |
 | `prepareConversationMute` | `PreparedAction` | `POST /2/chat/conversations/{restConversationId}/mute` (or `.../unmute`) | `action_signatures` |
-| `prepareConversationArchive` | `PreparedAction` | `POST /2/chat/conversations/{restConversationId}/archive` (or `DELETE .../archive`) | `action_signatures` |
+| `prepareConversationArchive` | `PreparedAction` | `POST /2/chat/conversations/{restConversationId}/archive` (or `POST .../unarchive`; `DELETE .../archive` is the legacy unarchive route) | `action_signatures` |
 | `prepareConversationDelete` | `PreparedAction` | `POST /2/chat/conversations/{restConversationId}/delete` | `action_signatures` |
 | `prepareScreenCapture` | `PreparedAction` | `PUT /2/chat/conversations/{restConversationId}/screen_capture` | `blocking` + `blocking_action_signatures`, or `detection` + `detection_action_signatures` |
 
