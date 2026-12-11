@@ -65,6 +65,15 @@ Retired surfaces: v1.1 `direct_messages/*` and `custom_profiles/*`, v2 `/2/dm_ev
 
 </div>
 
+<div className="x-faq-item" id="what-happens-at-cutover-to-accounts-still-on-legacy-dms">
+<div className="x-faq-q">What happens at cutover to accounts whose chats are still unencrypted?</div>
+
+Starting **January 1, 2027 at 00:00:00 UTC**, every chat moves to encrypted. That includes accounts whose chats are still unencrypted, so no account is held back. `dm.*` events and the legacy DM endpoints only carry unencrypted messages, so nothing new arrives there after cutover.
+
+Before then, subscribe to `chat.received`, `chat.sent`, and `chat.conversation.join`, and move sending and reading to the X Chat API. See the [migration guide](/xchat/migrate-from-legacy-dms).
+
+</div>
+
 <div className="x-faq-item" id="do-we-need-to-move-or-archive-our-existing-dm-history">
 <div className="x-faq-q">Do we need to move or archive our existing DM history?</div>
 
@@ -129,6 +138,15 @@ OAuth 1.0a itself retires on **March 31, 2027**, so plan your move to OAuth 2.0 
 **Yes.** A token keeps the permission it was created with. If you change the app's permission, users must authorize your app again to get new tokens. If your app already has **"Read, Write and Direct Messages"**, nothing needs to change and existing tokens keep working.
 
 The same applies when exchanging OAuth 1.0a tokens for OAuth 2.0: scopes come from the original token permission. **"Read, Write and Direct Messages"** exchanges to `dm.read`, `dm.write`, and `media` (plus `offline.access`) with no consent screen. **"Read and Write"** gets `media` only, and **"Read"** gets neither, so those users must re-authorize for X Chat.
+
+</div>
+
+<div className="x-faq-item" id="do-users-need-to-reauthorize-for-connected-apps">
+<div className="x-faq-q">Do users have to reconnect our app when we switch to connected apps?</div>
+
+**No.** Existing user tokens with DM access keep working, including OAuth 1.0a tokens with **"Read, Write and Direct Messages"** and OAuth 2.0 tokens with `dm.read` and `dm.write`. Users don't need to reconnect when your app moves to connected apps. A user only needs X Chat set up on their account (see [What if a user hasn't set up X Chat keys?](#what-if-a-user-hasnt-set-up-x-chat-keys)).
+
+Users who authorized with a narrower permission still need to authorize again, as described in [If I change my app's permission](#if-i-change-my-apps-permission-do-my-customers-have-to-reconnect).
 
 </div>
 
@@ -236,7 +254,7 @@ Secure key backup allows only a small number of wrong guesses. The count resets 
 <div className="x-faq-item" id="when-a-recipient-changes-their-pin-or-someone-is-added-to-a-group-chat-do-we-need-to-do-anything">
 <div className="x-faq-q">When a recipient changes their PIN or someone is added to a group chat, do we need to do anything?</div>
 
-- **Changing a PIN:** Does not change encryption keys, so no action is needed.
+- **Changing a PIN:** Does not change encryption keys, so no action is needed. Resetting a forgotten PIN is different: it creates new keys, the same as **Reset Chat**.
 - **User runs Reset Chat:** When a user resets their own X Chat keys in the X app, the X Chat client automatically re-includes connected apps when rotating their 1:1 conversations.
 - **Participant rotates keys or connects/disconnects an app:** Either your connected app (`chat-xdk` **v0.8.1+**) or a direct-account client can rotate a non-self 1:1 conversation key by calling `prepareConversationKeyChangeAsync` (or `recoverSend` with `recipientKeyChanged`) and posting `requestBody` to `POST /2/chat/conversations/{restConversationId}/keys` so `connected_app_conversation_keys` preserves every connected app on both sides. If a send fails because a newer conversation key version already exists, call `recoverSend` with `conversationKeyOutOfDate`.
 - **Group chats:** Connected apps apply to non-self 1:1 conversations only; group conversations never include connected apps.
@@ -271,11 +289,41 @@ When any connected app (`chat-xdk` **v0.8.1+**) or direct-account client starts 
 </div>
 
 <div className="x-faq-item" id="what-if-we-lose-or-need-to-replace-our-app-owner-key">
-<div className="x-faq-q">What happens if we lose or need to replace our app-owner key?</div>
+<div className="x-faq-q">What happens if we lose or replace our app-owner key, or the app-owner account resets its PIN?</div>
 
 Generate and register a new X Chat key pair for your app-owner account, load the new key blob and `signingKeyVersion` into your connected-app `Chat` session, and let connected 1:1 conversations rotate to wrap keys to your new owner public key.
 
-Messages encrypted to the old app-owner key can no longer be read once that key is lost, so store your app-owner private key in a hardened KMS, HSM, or secret manager with backup and access controls.
+Resetting a forgotten PIN or running **Reset Chat** on the app-owner account also creates a new key pair. From then on, sends in connected 1:1 conversations fail with `RECIPIENT_KEY_HAS_CHANGED` until each conversation is re-keyed to the new owner key (see [What other errors might I see?](#what-other-errors-might-i-see)). There is no overlap window and no advance warning event, so avoid resetting the app-owner account's PIN, and plan any key replacement. Changing the PIN while you still know it keeps the same keys.
+
+Messages encrypted to the old app-owner key can no longer be read once that key is lost. Keep the old private key after a replacement so you can still read earlier messages, and store app-owner private keys in a hardened KMS, HSM, or secret manager with backup and access controls.
+
+</div>
+
+<div className="x-faq-item" id="is-there-an-event-when-keys-change">
+<div className="x-faq-q">Is there a webhook event when a user's keys or a conversation key change?</div>
+
+**No.** There is no separate webhook or event for a user's key reset or a conversation key change. Conversation key changes arrive with the conversation's events (`meta.conversation_key_events` on `GET /2/chat/conversations/{id}/events`) and in `chat.*` payloads, and `chat-xdk` applies them when you decrypt. A send after a participant's keys changed fails with `RECIPIENT_KEY_HAS_CHANGED`. Handle that by re-keying the conversation and retrying once (see [What other errors might I see?](#what-other-errors-might-i-see)).
+
+</div>
+
+<div className="x-faq-item" id="which-x-app-versions-support-connected-apps">
+<div className="x-faq-q">Do users need an up-to-date X app for connected apps to work?</div>
+
+Connected apps work fully with X for iOS **12.51** or later, X for Android **12.50** or later, and x.com. Older app versions don't make sends fail, but conversation keys they create leave out your app's copy, and they may not show messages your connected app sends. If a conversation key leaves out your app, re-key the conversation from your connected app (`chat-xdk` **v0.8.1+**).
+
+</div>
+
+<div className="x-faq-item" id="can-we-keep-using-account-held-keys">
+<div className="x-faq-q">We already registered or exported keys for some accounts. Can we keep using them?</div>
+
+**Yes.** Integrations that hold an account's own keys keep working, and connected apps is the recommended integration going forward. When you switch those accounts to connected apps, nothing needs to happen to the keys you registered, and those accounts count as having X Chat set up.
+
+</div>
+
+<div className="x-faq-item" id="can-several-services-share-the-app-owner-key">
+<div className="x-faq-q">Can several of our services use the same app-owner key?</div>
+
+**Yes.** You can run `chat-xdk` in many service instances for the same accounts, for example separate services for decrypting and sending. Export the app-owner key once and load it into each instance from your secret manager. Conversation keys come from the conversation's events, so instances don't need shared state to stay in sync.
 
 </div>
 
@@ -324,14 +372,16 @@ If an account owner holds their own keys on their own infrastructure, they can s
 
 Subscribe to `chat.received` for inbound messages, `chat.sent` for outbound messages, and `chat.conversation.join` for when an account joins a conversation (plus group membership/admin/settings events as needed). Message text arrives encrypted and is decrypted with `chat-xdk`.
 
-Existing DM subscriptions do not carry chat events, so create new subscriptions via `POST /2/activity/subscriptions` for each account (you can point them at your existing `webhook_id`). If you use the Account Activity API, X Chat events can be enabled there instead (see the next question). While unencrypted conversations still exist, their messages arrive as `dm.received`, so subscribe to both during cutover and deduplicate.
+Existing DM subscriptions do not carry chat events, so create new subscriptions via `POST /2/activity/subscriptions` for each account (you can point them at your existing `webhook_id`). If you use the Account Activity API, X Chat events can be enabled there instead (see the next question). Each message arrives one way only: unencrypted messages as `dm.*` events and encrypted messages as `chat.*` events. Subscribe to both until cutover. If you get X Chat events through both the Account Activity API and X Activity `chat.*` subscriptions, each encrypted message arrives twice, so use one of the two or deduplicate on the message ID.
 
 </div>
 
 <div className="x-faq-item" id="can-we-use-the-account-activity-api-with-x-chat">
 <div className="x-faq-q">Can we use the Account Activity API (AAA) with X Chat?</div>
 
-**Yes.** Contact [X Developer Platform support](/support) and X can enable X Chat events in the Account Activity API for your app.
+**Yes.** Contact [X Developer Platform support](/support) and X can enable X Chat events in the Account Activity API for your app. Existing Account Activity webhooks then also receive X Chat events, with no new subscriptions and no user re-authorization.
+
+You can also keep Account Activity subscriptions for posts and mentions and receive X Chat events as X Activity `chat.*` events on the same webhook. Keeping Account Activity subscriptions doesn't stop an account's chats from moving to encrypted.
 
 </div>
 
@@ -346,6 +396,20 @@ Existing DM subscriptions do not carry chat events, so create new subscriptions 
 <div className="x-faq-q">Do chat events include the sender's name and profile?</div>
 
 **Yes.** Chat events include profile details for the sender and subscribed user in an `includes.users` block, matching other X Activity API events — resolve each user by matching `payload.sender_id` (and `filter.user_id`) against `includes.users[].id`. Because `includes.users` is hydrated on a best-effort basis, fall back to `GET /2/users?ids=...` or `GET /2/chat/conversations` / `GET /2/chat/conversations/{id}` with `expansions=participant_ids` and `user.fields` (and cache profiles by user ID) if a user is omitted or you need additional fields.
+
+</div>
+
+<div className="x-faq-item" id="are-there-events-for-read-receipts-and-deletions">
+<div className="x-faq-q">Are there chat events for read receipts and deleted messages?</div>
+
+**No.** There are no `chat.*` webhook events for reads or deletes. Read receipts and deletions are encrypted conversation events. Read them with `GET /2/chat/conversations/{id}/events` for conversations that changed, and decrypt them with `chat-xdk`.
+
+</div>
+
+<div className="x-faq-item" id="are-group-chats-supported">
+<div className="x-faq-q">Are group chats supported with connected apps?</div>
+
+**Not yet.** Connected apps cover non-self 1:1 conversations. Group chat support isn't needed to move off legacy DMs and is planned after the migration. Legacy DM webhooks only delivered 1:1 messages, so if your product only handled DMs, you can limit your X Chat handling to 1:1 conversations.
 
 </div>
 
@@ -364,7 +428,9 @@ If you only reply to messages people send you, send your replies encrypted with 
 - **Sender setup:** The sending account needs X Chat set up; otherwise the send returns HTTP `400 xchat-setup-required`.
 - **1:1 only:** Group chats don't support message requests.
 - **Trusted conversations:** Conversations that are already trusted still need encryption, so plain text returns HTTP `400 encryption-required`.
-- **Limits:** The usual daily limits on message requests apply.
+- **Limits:** The usual daily limits on message requests apply, per sending account rather than per app.
+- **Replies aren't message requests:** Replying in a conversation the other person started is not a message request, before or after cutover.
+- **Media:** The first message of a request is text only. Send media after the recipient accepts.
 - **Recipients you can't message:** If the recipient's settings don't allow messages from you, or they've blocked you, the send returns HTTP `403 recipient-not-messageable`.
 
 For the full decision path, see the [sending flowchart](/xchat/migrate-from-legacy-dms#sending-flowchart-for-connected-users).
@@ -391,16 +457,16 @@ For the full decision path, see the [sending flowchart](/xchat/migrate-from-lega
 <div className="x-faq-item" id="is-there-a-replacement-for-custom-profiles-listing-all-dm-events-at-once-or-looking-up-one-event-by-id">
 <div className="x-faq-q">Is there a replacement for custom profiles, listing all DM events at once, or looking up one event by ID?</div>
 
-**No.** X Chat has none of these. Use `chat.received` and `chat.sent` as your live feed. To catch up, list conversations changed since your last sync (`GET /2/chat/conversations?start_time=...`) and read events only for those conversations — polling every conversation on a timer exhausts per-user event limits quickly. To look up a single event later, persist events as they arrive.
+**No.** X Chat has none of these. Use `chat.received` and `chat.sent` as your live feed. To catch up, list conversations changed since your last sync (`GET /2/chat/conversations?start_time=...`) and read events only for those conversations — polling every conversation on a timer exhausts per-user event limits quickly. `GET /2/chat/conversations` returns the most recently active conversations first. To look up a single event later, persist events as they arrive.
 
 </div>
 
 <div className="x-faq-item" id="what-about-attachments-welcome-messages-and-surveys">
 <div className="x-faq-q">What about attachments, welcome messages, and surveys?</div>
 
-X Chat has its own encrypted media upload and download endpoints (see [Media](/xchat/media)). Chat media downloads are encrypted and must be decrypted with `chat-xdk`; with OAuth 2.0, downloads require the `media` scope. Legacy DM media IDs do not work on X Chat media endpoints and return `404`.
+X Chat has its own encrypted media upload and download endpoints (see [Media](/xchat/media)). Chat media downloads are encrypted and must be decrypted with `chat-xdk`; with OAuth 2.0, downloads require the `media` scope. Legacy DM media IDs do not work on X Chat media endpoints and return `404`. Media from legacy DMs stays downloadable from its existing legacy URLs after cutover, read-only. Those downloads need an OAuth 1.0a user token.
 
-Welcome messages and surveys also have X Chat versions in the API. They accept OAuth 2.0 and OAuth 1.0a user tokens; with OAuth 1.0a, your app needs the **"Read, Write and Direct Messages"** permission.
+Welcome messages and surveys also have X Chat versions in the API. They accept OAuth 2.0 and OAuth 1.0a user tokens from the brand account; with OAuth 1.0a, your app needs the **"Read, Write and Direct Messages"** permission. Welcome messages are plain text, so they don't need `chat-xdk`, and welcome messages you already configured keep showing. For feedback cards, use CSAT cards: NPS cards don't display in X Chat.
 
 </div>
 
@@ -462,6 +528,13 @@ Message requests you receive are listed at `GET /2/chat/message_requests`. Reply
 <div className="x-faq-q">We have several services sending from the same brand account. Can we move them one at a time?</div>
 
 **Move them together.** While any of your services still uses legacy DMs for an account, new 1:1 chats for that account stay unencrypted and key setup can fail with `403`. Stop all legacy DM calls and subscriptions for that account when you switch.
+
+</div>
+
+<div className="x-faq-item" id="can-we-reset-test-accounts-to-a-message-request">
+<div className="x-faq-q">Can we reset two test accounts so their chat goes back to a message request?</div>
+
+**No.** Once a conversation is trusted and encrypted, it can't be moved back to a message request or to unencrypted. To test the message-request flow again, use a new test account that has never messaged the other one.
 
 </div>
 
