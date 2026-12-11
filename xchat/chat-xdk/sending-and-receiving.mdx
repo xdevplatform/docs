@@ -241,6 +241,29 @@ Always pass both `meta.conversation_key_events` and `data[].encoded_event` from 
     end
     ```
   </Tab>
+  <Tab title="PHP">
+    ```php
+    use XDevPlatform\ChatXdk\Chat;
+    use XDevPlatform\ChatXdk\DecryptEventParams;
+    use XDevPlatform\ChatXdk\DecryptEventsParams;
+    use XDevPlatform\ChatXdk\ImportKeysParams;
+    use XDevPlatform\ChatXdk\SetIdentityParams;
+
+    $appChat = new Chat();
+    $appChat->setResolvePublicKeys($resolvePublicKeys);
+    $appChat->importKeys(new ImportKeysParams($appOwnerKeyBytes, signingKeyVersion: $appOwnerKeyVersion));
+    $appChat->setIdentity(new SetIdentityParams($appOwnerId, $appOwnerKeyVersion, clientAppId: $clientAppId));
+
+    $batch = $appChat->decryptEvents(new DecryptEventsParams($rawEvents));
+    foreach ($batch->events as $item) {
+        if (($item->event['type'] ?? null) === 'Message') {
+            echo ($item->event['sender_id'] ?? '') . ': ' . ($item->event['content']['text'] ?? '') . "\n";
+        }
+    }
+
+    $live = $appChat->decryptEvent(new DecryptEventParams($webhookEventB64));
+    ```
+  </Tab>
 </Tabs>
 
 ### Event casing differences
@@ -270,7 +293,7 @@ All six message encrypt methods return a `SendPayload`. Post `payload.requestBod
 
 ### Validation and conversation ID rules
 
-- **Conversation ID forms:** In connected-app mode, pass a 1:1 pair (`peerId:connectedUserId` or `peerId-connectedUserId`) so the SDK can inspect both participants and infer the connected user as sender. In a direct-account session (without `clientAppId`), you can also pass a bare recipient user ID or a group ID (`g...`).
+- **Conversation ID forms:** In connected-app mode, pass a 1:1 pair (`peerId:connectedUserId` or `peerId-connectedUserId`) so the SDK can inspect both participants and infer the connected user as sender, or pass a group ID (`g...`) with an explicit `senderId`. In a direct-account session (without `clientAppId`), you can also pass a bare recipient user ID or a self-DM.
 - **1:1 participant check:** Every 1:1 send verifies that the resolved sender is one of the two participants named in the conversation ID.
 - **Digit-only IDs and versions:** User IDs must be positive integer strings with no sign or leading zeros. Key versions must be non-negative integer strings with no sign or leading zeros.
 - **SDK-generated `messageId`:** Never generate your own message ID. Reuse the same `SendPayload` when retrying a failed HTTP request so you never mint a second ID.
@@ -368,11 +391,148 @@ All six message encrypt methods return a `SendPayload`. Post `payload.requestBod
     )
     ```
   </Tab>
+  <Tab title="Go">
+    ```go
+    conversationID := peerID + ":" + connectedUserID
+    ttl := int64(86_400_000)
+
+    msg, _ := appChat.EncryptMessage(chatxdk.EncryptMessageParams{
+        ConversationID: conversationID,
+        Text:           "Your order has shipped.",
+        TTLMsec:        &ttl,
+    })
+    reply, _ := appChat.EncryptReply(chatxdk.EncryptReplyParams{
+        ConversationID: conversationID,
+        Text:           "Sounds good.",
+        ReplyToEvent:   originalEventB64,
+    })
+    forward, _ := appChat.EncryptForward(chatxdk.EncryptForwardParams{
+        ConversationID: otherOneToOneConversationID,
+        ForwardedText:  originalText,
+        Text:           "Sharing this update.",
+    })
+    reaction := chatxdk.EncryptReactionParams{TargetEvent: originalEventB64, Emoji: "👍"}
+    addReaction, _ := appChat.EncryptAddReaction(reaction)
+    removeReaction, _ := appChat.EncryptRemoveReaction(reaction)
+    edit, _ := appChat.EncryptEdit(chatxdk.EncryptEditParams{
+        TargetEvent: sentEventB64,
+        UpdatedText: "Your order shipped today.",
+    })
+    // POST each payload's RequestBody to /2/chat/conversations/{RestConversationID}/messages
+    ```
+  </Tab>
+  <Tab title="Rust">
+    ```rust
+    use chat_xdk_core::{
+        EncryptEditParams, EncryptForwardParams, EncryptMessageParams,
+        EncryptReactionParams, EncryptReplyParams,
+    };
+
+    let conversation_id = format!("{peer_id}:{connected_user_id}");
+    let msg = app_chat.encrypt_message(
+        &EncryptMessageParams::new(&conversation_id, "Your order has shipped.").with_ttl_msec(86_400_000),
+    )?;
+    let reply = app_chat.encrypt_reply(
+        &EncryptReplyParams::new(&conversation_id, "Sounds good.", &original_event_b64),
+    )?;
+    let forward = app_chat.encrypt_forward(
+        &EncryptForwardParams::new(&other_one_to_one_conversation_id, &original_text)
+            .with_text("Sharing this update."),
+    )?;
+    let reaction = EncryptReactionParams::new(original_event_b64, "👍");
+    let add_reaction = app_chat.encrypt_add_reaction(&reaction)?;
+    let remove_reaction = app_chat.encrypt_remove_reaction(&reaction)?;
+    let edit = app_chat.encrypt_edit(
+        &EncryptEditParams::new(sent_event_b64, "Your order shipped today."),
+    )?;
+    // POST each payload.request_body to /2/chat/conversations/{payload.rest_conversation_id}/messages
+    ```
+  </Tab>
+  <Tab title="C#">
+    ```csharp
+    var conversationId = $"{peerId}:{connectedUserId}";
+
+    var msg = await appChat.EncryptMessageAsync(
+        new EncryptMessageParams(conversationId, "Your order has shipped.") { TtlMsec = 86_400_000 });
+    var reply = await appChat.EncryptReplyAsync(
+        new EncryptReplyParams(conversationId, "Sounds good.", originalEventB64));
+    var forward = await appChat.EncryptForwardAsync(
+        new EncryptForwardParams(otherOneToOneConversationId, originalText) { Text = "Sharing this update." });
+    var reaction = new EncryptReactionParams(originalEventB64, "👍");
+    var addReaction = await appChat.EncryptAddReactionAsync(reaction);
+    var removeReaction = await appChat.EncryptRemoveReactionAsync(reaction);
+    var edit = await appChat.EncryptEditAsync(
+        new EncryptEditParams(sentEventB64, "Your order shipped today."));
+    // POST each payload.RequestBody.GetRawText() to /2/chat/conversations/{payload.RestConversationId}/messages
+    ```
+  </Tab>
+  <Tab title="Java">
+    ```java
+    String conversationId = peerId + ":" + connectedUserId;
+
+    EncryptMessageParams msgParams = new EncryptMessageParams(conversationId, "Your order has shipped.");
+    msgParams.ttlMsec = 86_400_000L;
+    SendPayload msg = appChat.encryptMessage(msgParams);
+    SendPayload reply = appChat.encryptReply(
+        new EncryptReplyParams(conversationId, "Sounds good.", originalEventB64));
+    EncryptForwardParams fwdParams = new EncryptForwardParams(otherOneToOneConversationId, originalText);
+    fwdParams.text = "Sharing this update.";
+    SendPayload forward = appChat.encryptForward(fwdParams);
+    EncryptReactionParams reaction = new EncryptReactionParams(originalEventB64, "👍");
+    SendPayload addReaction = appChat.encryptAddReaction(reaction);
+    SendPayload removeReaction = appChat.encryptRemoveReaction(reaction);
+    SendPayload edit = appChat.encryptEdit(
+        new EncryptEditParams(sentEventB64, "Your order shipped today."));
+    // POST each payload.requestBody to /2/chat/conversations/{payload.restConversationId}/messages
+    ```
+  </Tab>
+  <Tab title="Ruby">
+    ```ruby
+    conversation_id = "#{peer_id}:#{connected_user_id}"
+
+    msg = app_chat.encrypt_message(
+      ChatXdk::EncryptMessageParams.new(conversation_id: conversation_id, text: "Your order has shipped.", ttl_msec: 86_400_000)
+    )
+    reply = app_chat.encrypt_reply(
+      ChatXdk::EncryptReplyParams.new(conversation_id: conversation_id, text: "Sounds good.", reply_to_event: original_event_b64)
+    )
+    forward = app_chat.encrypt_forward(
+      ChatXdk::EncryptForwardParams.new(conversation_id: other_one_to_one_conversation_id, forwarded_text: original_text, text: "Sharing this update.")
+    )
+    reaction = ChatXdk::EncryptReactionParams.new(target_event: original_event_b64, emoji: "👍")
+    add_reaction = app_chat.encrypt_add_reaction(reaction)
+    remove_reaction = app_chat.encrypt_remove_reaction(reaction)
+    edit = app_chat.encrypt_edit(
+      ChatXdk::EncryptEditParams.new(target_event: sent_event_b64, updated_text: "Your order shipped today.")
+    )
+    # POST each payload.request_body to /2/chat/conversations/#{payload.rest_conversation_id}/messages
+    ```
+  </Tab>
+  <Tab title="PHP">
+    ```php
+    use XDevPlatform\ChatXdk\EncryptEditParams;
+    use XDevPlatform\ChatXdk\EncryptForwardParams;
+    use XDevPlatform\ChatXdk\EncryptMessageParams;
+    use XDevPlatform\ChatXdk\EncryptReactionParams;
+    use XDevPlatform\ChatXdk\EncryptReplyParams;
+
+    $conversationId = "{$peerId}:{$connectedUserId}";
+
+    $msg = $appChat->encryptMessage(new EncryptMessageParams($conversationId, 'Your order has shipped.', ttlMsec: 86_400_000));
+    $reply = $appChat->encryptReply(new EncryptReplyParams($conversationId, 'Sounds good.', replyToEvent: $originalEventB64));
+    $forward = $appChat->encryptForward(new EncryptForwardParams($otherOneToOneConversationId, $originalText, text: 'Sharing this update.'));
+    $reaction = new EncryptReactionParams(targetEvent: $originalEventB64, emoji: '👍');
+    $addReaction = $appChat->encryptAddReaction($reaction);
+    $removeReaction = $appChat->encryptRemoveReaction($reaction);
+    $edit = $appChat->encryptEdit(new EncryptEditParams(targetEvent: $sentEventB64, updatedText: 'Your order shipped today.'));
+    // POST each $payload->requestBody to /2/chat/conversations/{$payload->restConversationId}/messages
+    ```
+  </Tab>
 </Tabs>
 
 ### Alternative: sending from a direct-account session
 
-When operating an account you own directly (a self-hosted server for your own account, a project-owned bot, or a browser client without `clientAppId`), call the same six methods on that `Chat` instance. That session also supports group conversations (`g...`), self-DMs, and bare recipient user IDs, and posts `requestBody` with that account's own OAuth token.
+When operating an account you own directly (a self-hosted server for your own account, a project-owned bot, or a browser client without `clientAppId`), call the same six methods on that `Chat` instance. That session also supports self-DMs, bare recipient user IDs, and group operations not yet enabled on the X API for connected apps, posting `requestBody` with that account's own OAuth token.
 
 ### Replies, edits, and single-attachment targets
 

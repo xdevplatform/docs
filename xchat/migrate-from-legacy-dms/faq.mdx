@@ -182,7 +182,7 @@ With [connected apps](/xchat/chat-xdk/connected-apps) (`chat-xdk` **v0.8.0+**, w
 - **Day-to-day reading and sending:** Fetch events with the user's OAuth token and pass them (with `meta.conversation_key_events`) to `decryptEventsAsync` / `decrypt_events` on your connected-app `Chat` instance. To start a new non-self 1:1 or rotate its key (`chat-xdk` **v0.8.1+**), call `prepareConversationKeyChangeAsync` / `prepare_conversation_key_change` and POST `requestBody` to `/2/chat/conversations/{restConversationId}/keys` with the user's OAuth token. To send 1:1 messages, call `encryptMessageAsync` / `encrypt_message` with the 1:1 conversation ID (`peerId:connectedUserId`) — `chat-xdk` infers the connected user automatically — and POST `requestBody` with the user's OAuth token.
 - **Disconnecting:** When a user revokes OAuth access, X stops your API tokens and removes your app from `connected_apps`. On the next conversation key rotation, your app is excluded from future messages without requiring the user to run **Reset Chat**.
 
-Connected apps apply to **non-self 1:1 encrypted conversations only** — group conversations and self-DMs never include connected apps.
+Connected-app conversation key copies (`connected_app_conversation_keys`) apply to **non-self 1:1 encrypted conversations only** — group key changes and self-DMs never include connected-app copies. In Chat XDK **v0.8.2+**, connected-app sessions can also sign group sends and per-user group actions (with explicit `senderId`), while connected-app group key creation, rotation, member add/remove, and `deleteForAll` are not yet supported on the X API. See [Connected apps](/xchat/chat-xdk/connected-apps).
 
 </div>
 
@@ -257,7 +257,7 @@ Secure key backup allows only a small number of wrong guesses. The count resets 
 - **Changing a PIN:** Does not change encryption keys, so no action is needed. Resetting a forgotten PIN is different: it creates new keys, the same as **Reset Chat**.
 - **User runs Reset Chat:** When a user resets their own X Chat keys in the X app, the X Chat client automatically re-includes connected apps when rotating their 1:1 conversations.
 - **Participant rotates keys or connects/disconnects an app:** Either your connected app (`chat-xdk` **v0.8.1+**) or a direct-account client can rotate a non-self 1:1 conversation key by calling `prepareConversationKeyChangeAsync` (or `recoverSend` with `recipientKeyChanged`) and posting `requestBody` to `POST /2/chat/conversations/{restConversationId}/keys` so `connected_app_conversation_keys` preserves every connected app on both sides. If a send fails because a newer conversation key version already exists, call `recoverSend` with `conversationKeyOutOfDate`.
-- **Group chats:** Connected apps apply to non-self 1:1 conversations only; group conversations never include connected apps.
+- **Group chats:** Group key changes never include `connected_app_conversation_keys`, and connected-app group key creation, rotation, and member add/remove are not yet supported on the X API (Chat XDK **v0.8.2+** can sign group sends and per-user actions when `senderId` is passed). See [Connected apps](/xchat/chat-xdk/connected-apps).
 
 </div>
 
@@ -409,7 +409,7 @@ You can also keep Account Activity subscriptions for posts and mentions and rece
 <div className="x-faq-item" id="are-group-chats-supported">
 <div className="x-faq-q">Are group chats supported with connected apps?</div>
 
-**Not yet.** Connected apps cover non-self 1:1 conversations. Group chat support isn't needed to move off legacy DMs and is planned after the migration. Legacy DM webhooks only delivered 1:1 messages, so if your product only handled DMs, you can limit your X Chat handling to 1:1 conversations.
+**Not yet end-to-end on the X API.** Connected-app conversation keys (`connected_app_conversation_keys`) apply to non-self 1:1 conversations only; while Chat XDK **v0.8.2+** can sign group sends and per-user actions with an explicit `senderId`, the X API does not yet support connected-app group key creation, rotation, member add/remove, or `deleteForAll` (see [Connected apps](/xchat/chat-xdk/connected-apps)). Group chat support isn't needed to move off legacy DMs and is planned after the migration. Legacy DM webhooks only delivered 1:1 messages, so if your product only handled DMs, you can limit your X Chat handling to 1:1 conversations.
 
 </div>
 
@@ -466,7 +466,7 @@ For the full decision path, see the [sending flowchart](/xchat/migrate-from-lega
 
 X Chat has its own encrypted media upload and download endpoints (see [Media](/xchat/media)). Chat media downloads are encrypted and must be decrypted with `chat-xdk`; with OAuth 2.0, downloads require the `media` scope. Legacy DM media IDs do not work on X Chat media endpoints and return `404`. Media from legacy DMs stays downloadable from its existing legacy URLs after cutover, read-only. Those downloads need an OAuth 1.0a user token.
 
-Welcome messages and surveys also have X Chat versions in the API. They accept OAuth 2.0 and OAuth 1.0a user tokens from the brand account; with OAuth 1.0a, your app needs the **"Read, Write and Direct Messages"** permission. Welcome messages are plain text, so they don't need `chat-xdk`, and welcome messages you already configured keep showing. For feedback cards, use CSAT cards: NPS cards don't display in X Chat.
+Welcome messages and surveys also have X Chat versions in the API. They accept OAuth 2.0 and OAuth 1.0a user tokens from the account; with OAuth 1.0a, your app needs the **"Read, Write and Direct Messages"** permission. Welcome messages are plain text, so they don't need `chat-xdk`, and welcome messages you already configured keep showing. For feedback cards, use CSAT cards: NPS cards don't display in X Chat.
 
 </div>
 
@@ -525,7 +525,7 @@ Message requests you receive are listed at `GET /2/chat/message_requests`. Reply
 </div>
 
 <div className="x-faq-item" id="we-have-several-services-sending-from-the-same-brand-account-can-we-move-them-one-at-a-time">
-<div className="x-faq-q">We have several services sending from the same brand account. Can we move them one at a time?</div>
+<div className="x-faq-q">We have several services sending from the same account. Can we move them one at a time?</div>
 
 **Move them together.** While any of your services still uses legacy DMs for an account, new 1:1 chats for that account stay unencrypted and key setup can fail with `403`. Stop all legacy DM calls and subscriptions for that account when you switch.
 
@@ -548,7 +548,8 @@ Once a conversation is encrypted, its new messages are only available through th
 <div className="x-faq-item" id="what-other-errors-might-i-see">
 <div className="x-faq-q">What other errors might I see?</div>
 
-- `RECIPIENT_KEY_HAS_CHANGED` on send: A participant rotated their keys, or a connected app was added or removed on either side of a 1:1. Evict both participants from any caller-side public-key TTL cache (for example `SharedPublicKeys.invalidate`), call `recoverSend` (`recipientKeyChanged`) in `chat-xdk` **v0.8.1+** (works in both connected-app and direct-account sessions for non-self 1:1s; or re-fetch `GET /2/users/{id}/public_keys` and rotate with `prepareConversationKeyChangeAsync`), post `requestBody` to `POST /2/chat/conversations/{restConversationId}/keys` with the user's OAuth token, then re-encrypt and retry once (cap recovery to one retry per attempt).
+- `400 https://api.x.com/2/problems/conversation-key-out-of-date` on send: Always send with the latest conversation key. When the key rotated, call `recoverSend` (`conversationKeyOutOfDate`, which returns `reencrypt`), re-encrypt, and retry once.
+- `400 https://api.x.com/2/problems/recipient-key-changed` (`RECIPIENT_KEY_HAS_CHANGED`) on send: A participant rotated their keys, or a connected app was added or removed on either side of a 1:1. Evict both participants from any caller-side public-key TTL cache (for example `SharedPublicKeys.invalidate`), call `recoverSend` (`recipientKeyChanged`, which refreshes public keys and returns `rotateKey`), post `requestBody` to `POST /2/chat/conversations/{restConversationId}/keys` with the user's OAuth token, then re-encrypt and retry once (cap recovery to one retry per attempt).
 - `400 INVALID_IDENTITY_KEY_PAIR` on key setup: A participant's key version changed. Fetch their public keys again, rebuild, and retry once.
 - `400 ContentsTooLarge` on send: Encrypted messages are capped at 20 KB (about 11,000 bytes of text), so split long messages.
 - `404` on chat media: The attachment is gone or the ID is a legacy DM media ID — do not retry.
