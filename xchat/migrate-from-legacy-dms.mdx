@@ -302,7 +302,8 @@ flowchart TD
     G -- "#quot;encrypted#quot;" --> H[Create the conversation key with the Chat XDK v0.8.1+]
     H --> F
     F --> F1([Lands in the recipient's main inbox])
-    G -- anything else --> I["Send plain text as a message request:<br/>POST /2/chat/conversations/:id/messages with content.message<br/>Don't create a conversation key"]
+    G -- "#quot;unencrypted#quot;" --> I["Send plain text as a message request:<br/>POST /2/chat/conversations/:id/messages with content.message<br/>Don't create a conversation key"]
+    G -- "#quot;none#quot;" --> N([Can't message them: 403 recipient-not-messageable])
     I --> I1(["Response has is_message_request: true.<br/>Lands in the recipient's message requests.<br/>Daily message request limits apply"])
     I1 --> J{Recipient accepts?}
     J -- Yes --> G
@@ -313,12 +314,12 @@ Reference pages: [Send a chat message](/x-api/chat/send-chat-message), [Accept a
 
 ### Receiving flowchart for connected users
 
-Use this flowchart to handle an X Chat event for a connected user, whether it arrives by webhook or from `GET /2/chat/conversations/{id}/events`.
+Use this flowchart to handle an incoming X Chat event for a connected user, whether it arrives by webhook/stream (`chat.received` or Account Activity `chat_message_events`) or from `GET /2/chat/conversations/{id}/events`. Plain-text message requests arrive with `is_message_request: true`, a plain-text `encoded_event`, and no conversation key fields (see [Handling message requests](/xchat/message-requests)).
 
 ```mermaid
 flowchart TD
-    A([X Chat event arrives for a connected user<br/>webhook or GET conversation events]) --> B{Is the message encrypted?}
-    B -- No --> C[Plain text: an older legacy DM<br/>or a message request. Read it as is]
+    A([X Chat event arrives for a connected user<br/>chat.received, chat_message_events, or GET conversation events]) --> B{Is the message encrypted?}
+    B -- No --> C["Plain text: a message request (is_message_request: true)<br/>or an older legacy DM. Read it as is"]
     C --> C1{Is it a message request<br/>you want to answer?}
     C1 -- Yes --> C2[Accept it first:<br/>POST /2/chat/message_requests/:id/accept<br/>then reply using the send flow]
     C1 -- No --> Z([Done])
@@ -328,7 +329,7 @@ flowchart TD
     E -- No --> G([Can't be decrypted: the key was never shared with your app.<br/>Known limitation we're working on])
 ```
 
-Reference pages: [Real-time events](/xchat/real-time-events), [Get chat conversation events](/x-api/chat/get-chat-conversation-events), [Accept a chat message request](/x-api/chat/accept-a-chat-message-request), and [Connected apps](/xchat/chat-xdk/connected-apps). To reply, follow the [sending flowchart](#sending-flowchart-for-connected-users).
+Reference pages: [Real-time events](/xchat/real-time-events), [Handling message requests](/xchat/message-requests), [Get chat conversation events](/x-api/chat/get-chat-conversation-events), [Get chat message requests](/x-api/chat/get-chat-message-requests), [Accept a chat message request](/x-api/chat/accept-a-chat-message-request), and [Connected apps](/xchat/chat-xdk/connected-apps). To reply, follow the [sending flowchart](#sending-flowchart-for-connected-users).
 
 ---
 
@@ -429,7 +430,7 @@ Reference pages: [Real-time events](/xchat/real-time-events), [Get chat conversa
 **End-to-end & cutover**
 - [ ] Tested: `:` → `-` URL conversion, new 1:1 conversation key setup, encrypted send & idempotent retry, `chat.received` / `chat.sent` / `chat.conversation.join` delivery & deduplication, encrypted media round-trip, message request accept, group create, and mark read.
 - [ ] Spec caveats handled (`POST …/read` omits `seen_until_sequence_id`; `POST …/members` hand-parsed); permanent `403`s not retried in a loop; rate-limit headers and `retry-after` honored.
-- [ ] Enterprise allowlisted apps: coordinated with your X account representative to remove the app from the legacy-DM allowlist after cutover.
+- [ ] Enterprise allowlisted apps: ready for January 1, 2027, when the legacy-DM allowlist is removed for everyone and all conversations convert to encrypted (no need to ask your X account representative to remove your app).
 
 ---
 

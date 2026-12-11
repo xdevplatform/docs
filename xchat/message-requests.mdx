@@ -1,0 +1,286 @@
+---
+title: "Handling message requests"
+sidebarTitle: Message requests
+description: "Receive, decode, list, accept, and reply to 1:1 X Chat message requests across webhooks, the REST API, and every Chat XDK binding."
+keywords: ["X Chat message requests", "is_message_request", "chat.received", "chat.sent", "chat_message_events", "GET /2/chat/message_requests", "accept message request", "Chat XDK"]
+---
+
+A **message request** is a 1:1 message from someone the recipient does not follow and has not previously accepted or messaged. Pending requests land in the recipient's message requests inbox instead of their main inbox until accepted.
+
+- Message requests apply to **1:1 conversations only**. Group chats do not support message requests.
+- While a request is unaccepted, messages in that request are **plain text** (unencrypted).
+
+---
+
+## How message requests arrive on webhooks and streams
+
+Plain-text message requests are delivered on **`chat.received`** (inbound), **`chat.sent`** (outbound), and Account Activity API X Chat events (**`chat_message_events`**).
+
+They use the same payload shape and field names as other `chat.received` and `chat.sent` events, with three differences:
+
+- **`is_message_request`** is `true`, so your app can spot a message request directly from the event without calling `GET /2/chat/message_requests`.
+- **`encoded_event`** carries a plain-text message event (unencrypted).
+- **`conversation_key_version`** and **`conversation_key_change_event`** are absent.
+
+```json title="chat.received (message request)" lines wrap icon="/icons/xds/icon-brackets.svg"
+{
+  "data": {
+    "event_uuid": "8511582263942905822",
+    "created_at": "2026-10-07T19:17:36.304Z",
+    "filter": {
+      "user_id": "1215441834412953600"
+    },
+    "event_type": "chat.received",
+    "payload": {
+      "conversation_token": "CONVERSATION_TOKEN",
+      "id": "e4f4d3fc-8bbf-4928-92eb-e5058d6bb6f6",
+      "created_at_msec": "1784841183370",
+      "sender_id": "1843439638876491776",
+      "conversation_id": "1215441834412953600:1843439638876491776",
+      "is_message_request": true,
+      "encoded_event": "BASE64_ENCODED_PLAINTEXT_MESSAGE_EVENT"
+    }
+  }
+}
+```
+
+`payload.conversation_id` arrives in canonical colon form (`lower:higher`). Replace `:` with `-` (or use the other user's ID) before placing it in REST URL paths.
+
+---
+
+## Decode message requests with the Chat XDK
+
+Starting in Chat XDK **v0.8.0** (the PHP binding launched in **v0.8.2** with the same behavior), `decrypt_event` / `decryptEvent` and `decrypt_events` / `decryptEvents` decode plain-text message requests under the default `setRejectUnverified(true)` setting.
+
+- Pass `payload.encoded_event` to the same decrypt call you use for encrypted events.
+- No conversation key is required, and you do **not** need to call `setRejectUnverified(false)`.
+- Plain-text message requests return with **`verified: false`** and no `conversation_key_version`.
+
+See [Unencrypted chats](/xchat/chat-xdk/unencrypted-chats) for how `setRejectUnverified` handles mixed history and protects encrypted conversations against downgrade attacks.
+
+### Handler snippets by binding
+
+Each snippet decodes `encoded_event` under default Chat XDK settings and branches on `is_message_request`.
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    from chat_xdk import DecryptEventParams, DecryptEventsParams
+
+    # chat has keys loaded and set_identity called (default set_reject_unverified(True))
+    data = body.get("data") or {}
+    if data.get("event_type") in ("chat.received", "chat.sent"):
+        p = data.get("payload") or {}
+        if p.get("conversation_key_change_event"):
+            chat.decrypt_events(DecryptEventsParams([p["conversation_key_change_event"]]))
+        ev = chat.decrypt_event(DecryptEventParams(p["encoded_event"]))
+        if ev["type"] == "Message":
+            if p.get("is_message_request"):
+                # Plain-text message request (ev["verified"] is False)
+                rest_id = p["conversation_id"].replace(":", "-")
+                handle_message_request(rest_id, ev["sender_id"], ev["content"]["text"])
+            else:
+                print(ev["sender_id"], ev["content"]["text"])
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```typescript
+    // chat has keys loaded and setIdentity called (default setRejectUnverified(true))
+    const data = body?.data ?? {};
+    if (data.event_type === 'chat.received' || data.event_type === 'chat.sent') {
+      const p = data.payload ?? {};
+      if (p.conversation_key_change_event) {
+        chat.decryptEvents({ events: [p.conversation_key_change_event] });
+      }
+      const ev = chat.decryptEvent({ eventB64: p.encoded_event });
+      if (ev.type === 'message') {
+        if (p.is_message_request) {
+          // Plain-text message request (ev.verified is false)
+          const restId = p.conversation_id.replace(':', '-');
+          await handleMessageRequest(restId, ev.senderId, ev.content.text);
+        } else {
+          console.log(ev.senderId, ev.content.text);
+        }
+      }
+    }
+    ```
+  </Tab>
+  <Tab title="Rust">
+    ```rust
+    use chat_xdk_core::{DecryptEventParams, DecryptEventsParams, Event};
+
+    // chat has keys loaded and set_identity called (default set_reject_unverified(true))
+    if let Some(kc) = key_change.as_deref() {
+        let _ = chat.decrypt_events(&DecryptEventsParams::new(vec![kc.to_string()]));
+    }
+    let event = chat.decrypt_event(&DecryptEventParams::new(encoded_event, Default::default()))?;
+    if let Event::Message(msg) = event {
+        if is_message_request {
+            // Plain-text message request (msg.verified is false)
+            let rest_id = conversation_id.replace(':', "-");
+            handle_message_request(&rest_id, &msg);
+        } else {
+            println!("{}", msg.text().unwrap_or(""));
+        }
+    }
+    ```
+  </Tab>
+  <Tab title="Go">
+    ```go
+    // chat has keys loaded and SetIdentity called (default SetRejectUnverified(true))
+    if keyChange != "" {
+        _, _ = chat.DecryptEvents(chatxdk.DecryptEventsParams{Events: []string{keyChange}})
+    }
+    event, err := chat.DecryptEvent(chatxdk.DecryptEventParams{EventB64: encodedEvent})
+    if err == nil && event.Type == "Message" {
+        msg := event.AsMessage()
+        if payload.IsMessageRequest {
+            // Plain-text message request (msg.Verified is false)
+            restID := strings.Replace(payload.ConversationID, ":", "-", 1)
+            handleMessageRequest(restID, msg)
+        } else {
+            fmt.Println(msg.Text())
+        }
+    }
+    ```
+  </Tab>
+  <Tab title="C#">
+    ```csharp
+    // chat has keys loaded and SetIdentity called (default SetRejectUnverified(true))
+    if (!string.IsNullOrEmpty(keyChangeB64))
+    {
+        chat.DecryptEvents(new DecryptEventsParams(new[] { keyChangeB64 }));
+    }
+    var evt = chat.DecryptEvent(new DecryptEventParams(encodedEvent));
+    if (evt.GetProperty("type").GetString() == "Message")
+    {
+        var text = evt.GetProperty("content").GetProperty("text").GetString();
+        if (isMessageRequest)
+        {
+            // Plain-text message request (verified is false)
+            var restId = conversationId.Replace(":", "-");
+            await HandleMessageRequestAsync(restId, evt.GetProperty("sender_id").GetString(), text);
+        }
+        else
+        {
+            Console.WriteLine(text);
+        }
+    }
+    ```
+  </Tab>
+  <Tab title="Java">
+    ```java
+    // chat has keys loaded and setIdentity called (default setRejectUnverified(true))
+    if (keyChangeB64 != null && !keyChangeB64.isEmpty()) {
+        chat.decryptEvents(new DecryptEventsParams(List.of(keyChangeB64)));
+    }
+    JsonNode evt = chat.decryptEvent(new DecryptEventParams(encodedEvent));
+    if ("Message".equals(evt.path("type").asText())) {
+        String text = evt.path("content").path("text").asText();
+        if (isMessageRequest) {
+            // Plain-text message request (verified is false)
+            String restId = conversationId.replace(':', '-');
+            handleMessageRequest(restId, evt.path("sender_id").asText(), text);
+        } else {
+            System.out.println(text);
+        }
+    }
+    ```
+  </Tab>
+  <Tab title="Ruby">
+    ```ruby
+    # chat has keys loaded and set_identity called (default set_reject_unverified(true))
+    if key_change_b64 && !key_change_b64.empty?
+      chat.decrypt_events(ChatXdk::DecryptEventsParams.new(events: [key_change_b64]))
+    end
+    ev = chat.decrypt_event(ChatXdk::DecryptEventParams.new(event_b64: encoded_event))
+    if ev["type"] == "Message"
+      if payload["is_message_request"]
+        # Plain-text message request (ev["verified"] is false)
+        rest_id = payload["conversation_id"].tr(":", "-")
+        handle_message_request(rest_id, ev["sender_id"], ev.dig("content", "text"))
+      else
+        puts "#{ev['sender_id']}: #{ev.dig('content', 'text')}"
+      end
+    end
+    ```
+  </Tab>
+  <Tab title="PHP">
+    ```php
+    use XDevPlatform\ChatXdk\DecryptEventParams;
+    use XDevPlatform\ChatXdk\DecryptEventsParams;
+
+    // $chat has keys loaded and setIdentity called (default setRejectUnverified(true))
+    if (!empty($keyChangeB64)) {
+        $chat->decryptEvents(new DecryptEventsParams([$keyChangeB64]));
+    }
+    $ev = $chat->decryptEvent(new DecryptEventParams($encodedEvent));
+    if (($ev['type'] ?? null) === 'Message') {
+        if (!empty($payload['is_message_request'])) {
+            // Plain-text message request ($ev['verified'] is false)
+            $restId = str_replace(':', '-', $payload['conversation_id']);
+            handleMessageRequest($restId, $ev['sender_id'] ?? '', $ev['content']['text'] ?? '');
+        } else {
+            echo ($ev['sender_id'] ?? '') . ': ' . ($ev['content']['text'] ?? '') . "\n";
+        }
+    }
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## List, inspect, and accept message requests
+
+Use the REST message-request routes with the user's OAuth token to list pending requests, check a single conversation's request state, or accept a request.
+
+| Route | Purpose | Notes |
+|:------|:--------|:------|
+| [`GET /2/chat/message_requests`](/x-api/chat/get-chat-message-requests) | List pending requests in one inbox | Pass `inbox_type=you_may_know` (Priority tab, default) or `inbox_type=low_quality` (Hidden tab), plus `max_results` and `pagination_token`. Returns hyphenated `conversation_id`, `sender_id`, `encoded_message_create_event`, `message_events`, and `conversation_key_events`. Accepting or deleting requests between pages can skip or repeat items, and a page can be empty while `next_token` is set. |
+| [`GET /2/chat/message_requests/{id}`](/x-api/chat/get-chat-message-request) | Inspect one 1:1 request | `{id}` is the other user's ID or hyphenated `user1-user2`. Returns `message_request_state` (`received`, `sent`, or `none`) and newest events. Like opening a request in the X app, reading it marks returned messages delivered and updates the unread badge. |
+| [`POST /2/chat/message_requests/{id}/accept`](/x-api/chat/accept-a-chat-message-request) | Accept a pending request | Moves the conversation to the user's main inbox. Returns `404` if there is no pending request (including after it is already accepted). **Replying does not accept a request** — call this endpoint first. |
+
+---
+
+## Send or reply in plain text
+
+Encrypted sends with the Chat XDK are the default. Plain-text sends are only allowed as a 1:1 fallback when the recipient's `receives_your_chat` field is `unencrypted`.
+
+Before sending to a user you do not already have a conversation key for, check `GET /2/users/{id}?user.fields=receives_your_chat` with the sending user's token:
+
+- **`encrypted`**: Create a conversation key with `POST /2/chat/conversations/{id}/keys` (if none exists yet) and send encrypted with the Chat XDK.
+- **`unencrypted`**: Skip key setup and send plain text on [`POST /2/chat/conversations/{id}/messages`](/x-api/chat/send-chat-message) with `message_id` and `content.message.text`.
+- **`none`**: The recipient cannot be messaged (`403 recipient-not-messageable`).
+
+```json title="POST /2/chat/conversations/{id}/messages (plain text)" lines wrap icon="/icons/xds/icon-brackets.svg"
+{
+  "message_id": "550e8400-e29b-41d4-a716-446655440000",
+  "content": {
+    "message": {
+      "text": "Hello — following up on your request."
+    }
+  }
+}
+```
+
+When the message is delivered as a message request, the `201` response includes `data.is_message_request: true` and `data.encoded_message_event`.
+
+Key rules for plain-text sends:
+
+- **1:1 exception only:** Plain-text messages (`content.message`) are allowed only when `receives_your_chat` is `unencrypted`, and plain-text reactions (`content.reaction_add` / `content.reaction_remove`) are supported on unencrypted 1:1 conversations.
+- **Text only at first:** The first message of a request is text only. Send media after the conversation becomes encrypted.
+- **Sender setup:** The sending user must have X Chat set up (`400 xchat-setup-required` otherwise).
+- **Replying to an incoming request:** Replying does not accept a request. To move the conversation into the user's main inbox and switch to encrypted messages, call `POST /2/chat/message_requests/{id}/accept` first, then follow the [sending flowchart](/xchat/migrate-from-legacy-dms#sending-flowchart-for-connected-users).
+- **Refusals:** Sending plain text into a trusted encrypted chat or a group returns `400 encryption-required`. Sending to a closed inbox or a user who blocked the sender returns `403 recipient-not-messageable`.
+
+---
+
+## Once the conversation becomes encrypted
+
+When the recipient accepts the request and a conversation key is established, the conversation moves to encrypted:
+
+- `GET /2/users/{id}?user.fields=receives_your_chat` returns `encrypted`.
+- Create the conversation key with `POST /2/chat/conversations/{id}/keys` if none exists yet, and send all future messages and media encrypted with the Chat XDK. Plain-text sends return `400 encryption-required`.
+- New `chat.received`, `chat.sent`, and `chat_message_events` payloads arrive encrypted with `conversation_key_version` (and `conversation_key_change_event` when keys are created or rotated) and decode with `verified: true`.
+- Earlier plain-text request messages stay readable in conversation history with `verified: false` and no `conversation_key_version`. Any unencrypted message appearing at or after encryption began is rejected by default in Chat XDK **v0.8.0+** (see [Unencrypted chats](/xchat/chat-xdk/unencrypted-chats)).
+- Once a conversation is encrypted, it cannot revert to unencrypted or return to message requests.
