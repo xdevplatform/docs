@@ -178,6 +178,19 @@ Create an API client with your **user** OAuth 2.0 access token:
     HttpClient http = HttpClient.newHttpClient();
     ```
   </Tab>
+  <Tab title="Ruby">
+    ```ruby
+    require "xdk"
+
+    client = Xdk::Client.new(access_token: ENV.fetch("X_ACCESS_TOKEN"))
+    ```
+  </Tab>
+  <Tab title="PHP">
+    ```php
+    $accessToken = getenv('X_ACCESS_TOKEN');
+    // Use any PSR-18 / Guzzle / curl HTTP client with Authorization: Bearer {$accessToken}
+    ```
+  </Tab>
 </Tabs>
 
 ---
@@ -186,7 +199,7 @@ Create an API client with your **user** OAuth 2.0 access token:
 
 ### Default: connected-app setup (`clientAppId`)
 
-If your app acts on behalf of a user, use **connected-app mode** (added in Chat XDK **v0.8.0**, with non-self 1:1 conversation key creation and rotation added in **v0.8.1**). Load only the **app owner's** private keys and pass your X Developer App's numeric `clientAppId` from the X Developer Portal on `setIdentity`. The user authorizes your app through OAuth with DM access and never shares their private keys or PIN.
+If your app acts on behalf of a user, use **connected-app mode** (added in Chat XDK **v0.8.0**, with non-self 1:1 conversation key creation and rotation added in **v0.8.1** and signed 1:1 actions, `prepareConversationDelete`, and group sends/actions added in **v0.8.2**). Load only the **app owner's** private keys and pass your X Developer App's numeric `clientAppId` from the X Developer Portal on `setIdentity`. The user authorizes your app through OAuth with DM access and never shares their private keys or PIN.
 
 <Tabs>
   <Tab title="TypeScript">
@@ -197,7 +210,7 @@ If your app acts on behalf of a user, use **connected-app mode** (added in Chat 
       resolvePublicKeys: async (userIds: string[]): Promise<PublicKeyRecords> => {
         const records: PublicKeyRecords = {};
         for (const userId of userIds) {
-          const res = await client.chat.getUserPublicKeys(userId);
+          const res = await client.users.getPublicKey(userId);
           if (res.data?.length) records[userId] = res.data;
         }
         return records;
@@ -221,7 +234,7 @@ If your app acts on behalf of a user, use **connected-app mode** (added in Chat 
     def resolve_public_keys(user_ids: list[str]) -> dict:
         records = {}
         for user_id in user_ids:
-            resp = client.chat.get_user_public_keys(user_id)
+            resp = client.users.get_public_key(id=user_id)
             if resp.data:
                 records[user_id] = resp.data
         return records
@@ -342,13 +355,32 @@ If your app acts on behalf of a user, use **connected-app mode** (added in Chat 
     end
     ```
   </Tab>
+  <Tab title="PHP">
+    ```php
+    use XDevPlatform\ChatXdk\Chat;
+    use XDevPlatform\ChatXdk\ImportKeysParams;
+    use XDevPlatform\ChatXdk\SetIdentityParams;
+
+    $appOwnerKeyVersion = getenv('APP_OWNER_KEY_VERSION');
+    $appChat = new Chat();
+    $appChat->importKeys(new ImportKeysParams(
+        keys: base64_decode(getenv('APP_OWNER_PRIVATE_KEYS_B64'), true),
+        signingKeyVersion: $appOwnerKeyVersion,
+    ));
+    $appChat->setIdentity(new SetIdentityParams(
+        userId: $appOwnerId,
+        signingKeyVersion: $appOwnerKeyVersion,
+        clientAppId: getenv('X_CLIENT_APP_ID'), // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
+    ));
+    ```
+  </Tab>
 </Tabs>
 
 For the full connected-app walkthrough (including how `clientAppId` infers the connected user as sender and which actions are supported), see [Connected apps](/xchat/chat-xdk/connected-apps).
 
 ### Alternative: hold an account's own keys (no `clientAppId`)
 
-Choose this alternative when you directly own and operate the account itself (a self-hosted server for your own account, a project-owned bot, an on-device browser client, or operations outside connected-app 1:1 scope such as groups and self-DMs). Omit `clientAppId` on `setIdentity`:
+Choose this alternative when you directly own and operate the account itself (a self-hosted server for your own account, a project-owned bot, an on-device browser client, self-DMs, or group operations not yet enabled on the X API for connected apps). Omit `clientAppId` on `setIdentity`:
 
 - **Key blob (servers and bots):** call `importKeys` with the blob produced by `exportKeys` and its registered `public_key_version`.
 - **Secure key backup (on-device clients):** construct the SDK with `juicebox_config` from your public-key record, then call `unlock` with your passcode.
@@ -360,7 +392,7 @@ Choose this alternative when you directly own and operate the account itself (a 
     ```typescript
     import { createChat } from "@xdevplatform/chat-xdk";
 
-    const resp = await client.chat.getUserPublicKeys("YOUR_USER_ID");
+    const resp = await client.users.getPublicKey("YOUR_USER_ID");
     const record = resp.data[0];
     const signingKeyVersion = String(record.public_key_version);
 
@@ -386,7 +418,7 @@ Choose this alternative when you directly own and operate the account itself (a 
     import json
     from chat_xdk import Chat, ImportKeysParams, SetIdentityParams
 
-    resp = client.chat.get_user_public_keys("YOUR_USER_ID")
+    resp = client.users.get_public_key(id="YOUR_USER_ID")
     record = resp.data[0]
     signing_key_version = str(record["public_key_version"])
 
@@ -432,13 +464,14 @@ Ready-to-run one-time registration scripts for every binding live under [`chat-x
 <Tabs>
   <Tab title="Python">
     ```python
+    import json
     from xdk.chat.models import AddUserPublicKeyRequest
 
     registration = chat.generate_keypairs()
     pk = registration.public_key
-    client.chat.add_user_public_key(
-        "YOUR_USER_ID",
-        AddUserPublicKeyRequest(
+    reg_resp = client.chat.add_user_public_key(
+        id="YOUR_USER_ID",
+        body=AddUserPublicKeyRequest(
             public_key={
                 "identity_public_key_signature": pk.identity_public_key_signature,
                 "public_key": pk.public_key,
@@ -447,19 +480,19 @@ Ready-to-run one-time registration scripts for every binding live under [`chat-x
                 "signing_public_key": pk.signing_public_key,
                 "signing_public_key_signature": pk.signing_public_key_signature,
             },
-            version=registration.version,
-            generate_version=registration.generate_version,
         ),
     )
+    key_version = str(reg_resp.data["public_key_version"])
+    chat.update_config(json.dumps(reg_resp.data["juicebox_config"]))
     chat.setup("YOUR_PASSCODE")
-    chat.set_identity(SetIdentityParams("YOUR_USER_ID", str(registration.version or "1")))
+    chat.set_identity(SetIdentityParams("YOUR_USER_ID", key_version))
     ```
   </Tab>
   <Tab title="TypeScript">
     ```typescript
     const registration = chat.generateKeypairs();
     const pk = registration.publicKey;
-    await client.chat.addUserPublicKey('YOUR_USER_ID', {
+    const regResp = await client.chat.addUserPublicKey('YOUR_USER_ID', {
       public_key: {
         identity_public_key_signature: pk.identityPublicKeySignature,
         public_key: pk.publicKey,
@@ -468,11 +501,11 @@ Ready-to-run one-time registration scripts for every binding live under [`chat-x
         signing_public_key: pk.signingPublicKey,
         signing_public_key_signature: pk.signingPublicKeySignature,
       },
-      version: registration.version,
-      generate_version: registration.generateVersion,
     });
+    const keyVersion = String(regResp.data.public_key_version);
+    chat.updateConfig(JSON.stringify(regResp.data.juicebox_config));
     await chat.setup("YOUR_PASSCODE");
-    chat.setIdentity({ userId: "YOUR_USER_ID", signingKeyVersion: String(registration.version ?? "1") });
+    chat.setIdentity({ userId: "YOUR_USER_ID", signingKeyVersion: keyVersion });
     ```
   </Tab>
   <Tab title="Rust">
@@ -487,8 +520,12 @@ Ready-to-run one-time registration scripts for every binding live under [`chat-x
     if !resp.status().is_success() {
         anyhow::bail!("register keys: {}", resp.text()?);
     }
+    let reg_json: serde_json::Value = resp.json()?;
+    let key_version = reg_json["data"]["public_key_version"]
+        .as_str()
+        .expect("public_key_version")
+        .to_string();
     let _blob = chat.export_keys()?; // store securely
-    let key_version = registration.version.clone().unwrap_or_else(|| "1".into());
     chat.set_identity(&SetIdentityParams::new(&user_id, &key_version))?;
     ```
   </Tab>
@@ -508,14 +545,19 @@ Ready-to-run one-time registration scripts for every binding live under [`chat-x
     if err != nil {
         log.Fatal(err)
     }
-    resp.Body.Close()
+    defer resp.Body.Close()
+    var regResp struct {
+        Data struct {
+            PublicKeyVersion string `json:"public_key_version"`
+        } `json:"data"`
+    }
+    _ = json.NewDecoder(resp.Body).Decode(&regResp)
     privateKeys, _ := chat.ExportKeys() // store securely
     _ = privateKeys
-    keyVersion := "1"
-    if registration.Version != nil {
-        keyVersion = *registration.Version
-    }
-    if err := chat.SetIdentity(chatxdk.SetIdentityParams{UserID: userID, SigningKeyVersion: keyVersion}); err != nil {
+    if err := chat.SetIdentity(chatxdk.SetIdentityParams{
+        UserID:            userID,
+        SigningKeyVersion: regResp.Data.PublicKeyVersion,
+    }); err != nil {
         log.Fatal(err)
     }
     ```
@@ -528,14 +570,17 @@ Ready-to-run one-time registration scripts for every binding live under [`chat-x
     using var regResp = await http.PostAsync(
         $"https://api.x.com/2/users/{Uri.EscapeDataString(userId)}/public_keys", content);
     regResp.EnsureSuccessStatusCode();
+    var keyVersion = System.Text.Json.JsonDocument.Parse(await regResp.Content.ReadAsStringAsync())
+        .RootElement.GetProperty("data").GetProperty("public_key_version").GetString()!;
     var blob = chat.ExportKeys(); // store securely
-    chat.SetIdentity(new SetIdentityParams(userId, registration.Version ?? "1"));
+    chat.SetIdentity(new SetIdentityParams(userId, keyVersion));
     ```
   </Tab>
   <Tab title="Java">
     ```java
     var registration = chat.generateKeypairs();
-    String regJson = new ObjectMapper().writeValueAsString(registration);
+    ObjectMapper mapper = new ObjectMapper();
+    String regJson = mapper.writeValueAsString(registration);
     HttpRequest req = HttpRequest.newBuilder()
         .uri(URI.create("https://api.x.com/2/users/" + userId + "/public_keys"))
         .header("Authorization", "Bearer " + accessToken)
@@ -546,8 +591,30 @@ Ready-to-run one-time registration scripts for every binding live under [`chat-x
     if (regResp.statusCode() >= 300) {
         throw new RuntimeException("register keys: " + regResp.body());
     }
+    String keyVersion = mapper.readTree(regResp.body()).path("data").path("public_key_version").asText();
     byte[] blob = chat.exportKeys(); // store securely
-    chat.setIdentity(new SetIdentityParams(myUserId, registration.version != null ? registration.version : "1"));
+    chat.setIdentity(new SetIdentityParams(myUserId, keyVersion));
+    ```
+  </Tab>
+  <Tab title="Ruby">
+    ```ruby
+    registration = chat.generate_keypairs
+    reg_resp = client.chat.add_user_public_key(user_id, body: registration.to_h)
+    key_version = reg_resp.dig("data", "public_key_version").to_s
+    blob = chat.export_keys # store securely
+    chat.set_identity(
+      ChatXdk::SetIdentityParams.new(user_id: user_id, signing_key_version: key_version)
+    )
+    ```
+  </Tab>
+  <Tab title="PHP">
+    ```php
+    $registration = $chat->generateKeypairs();
+    // POST json_encode($registration) to POST /2/users/{$userId}/public_keys
+    $regResp = $http->post("https://api.x.com/2/users/{$userId}/public_keys", $registration->toArray());
+    $keyVersion = (string) $regResp['data']['public_key_version'];
+    $blob = $chat->exportKeys(); // store securely
+    $chat->setIdentity(new SetIdentityParams($userId, $keyVersion));
     ```
   </Tab>
 </Tabs>
@@ -560,12 +627,12 @@ Use a strong passcode for secure key backup. Losing the passcode or an unprotect
 
 ## 4. Set up conversation keys
 
-Call **`prepare_conversation_key_change`** with every participant's identity public key; the sender identity comes from the session you set in step 2. One call generates a fresh conversation key, encrypts it for each participant, and signs the change. POST the result to the **add conversation keys** endpoint (`POST /2/chat/conversations/{id}/keys`). The body needs `conversation_key_version`, `conversation_participant_keys` (SDK `encrypted_key` → API `encrypted_conversation_key`), and **`action_signatures`** (required; the API rejects the call without them). Keep the **raw** conversation key for sending.
+Call **`prepare_conversation_key_change`** with every participant's identity public key (or omit `public_keys` and pass `conversation_id` when `resolve_public_keys` / `add_public_keys` is configured); the sender identity comes from the session you set in step 2. One call generates a fresh conversation key, encrypts it for each participant (and any connected apps on non-self 1:1s), and signs the change. POST `prepared.request_body` to the **add conversation keys** endpoint (`POST /2/chat/conversations/{rest_conversation_id}/keys`). The body carries `conversation_key_version`, `conversation_participant_keys`, **`action_signatures`** (required; the API rejects the call without them), and `connected_app_conversation_keys` when present. Keep the **raw** conversation key for sending.
 
 The response returns the canonical conversation id (`data.conversation_id`: the hyphen-joined pair for a 1:1, or the g-prefixed id for a group) and the key change's `data.sequence_id`. Use that returned id for subsequent requests instead of reconstructing it client-side. The same call also **rotates** keys later: pass the existing conversation id to `prepare_conversation_key_change` and POST with the newer key version. Rotate when you suspect the conversation key was exposed. Rotation protects **future** messages only; messages encrypted under earlier key versions stay readable to anyone who holds those versions.
 
 <Note>
-Every send and prepare result also includes `requestBody` (ready-to-post `snake_case` JSON) and `restConversationId` (hyphenated for URL paths), so you can post `prepared.requestBody` directly to `/2/chat/conversations/${prepared.restConversationId}/keys` instead of mapping fields by hand. Starting in Chat XDK **v0.8.1**, connected-app sessions (`appChat` with `clientAppId` and `resolvePublicKeys`) can also start or rotate non-self 1:1 conversations directly by calling `appChat.prepareConversationKeyChangeAsync({ conversationId: peerId + ":" + connectedUserId })` and posting `prepared.requestBody` with the connected user's OAuth token. See [Connected apps](/xchat/chat-xdk/connected-apps) and [Posting results to the API](/xchat/chat-xdk/posting-to-the-api).
+Every send and prepare result includes `requestBody` (ready-to-post `snake_case` JSON) and `restConversationId` (hyphenated for URL paths), so you can post `prepared.requestBody` directly to `/2/chat/conversations/${prepared.restConversationId}/keys` instead of mapping fields by hand. Starting in Chat XDK **v0.8.1**, connected-app sessions (`appChat` with `clientAppId` and `resolvePublicKeys`) can also start or rotate non-self 1:1 conversations directly by calling `appChat.prepareConversationKeyChangeAsync({ conversationId: peerId + ":" + connectedUserId })` and posting `prepared.requestBody` with the connected user's OAuth token. See [Connected apps](/xchat/chat-xdk/connected-apps) and [Posting results to the API](/xchat/chat-xdk/posting-to-the-api).
 </Note>
 
 <Warning>
@@ -578,10 +645,16 @@ Every send and prepare result also includes `requestBody` (ready-to-post `snake_
     from chat_xdk import ConversationKeyChangeParams
 
     def public_key_input(user_id: str) -> dict:
-        r = client.chat.get_user_public_keys(
-            user_id, public_key_fields=["public_key_version", "public_key"]
+        r = client.users.get_public_key(
+            id=user_id,
+            public_key_fields=["public_key_version", "public_key", "connected_apps"],
         ).data[0]
-        return {"user_id": user_id, "public_key": r["public_key"], "key_version": r["public_key_version"]}
+        return {
+            "user_id": user_id,
+            "identity_public_key": r["public_key"],
+            "public_key_version": r["public_key_version"],
+            "connected_apps": r.get("connected_apps"),
+        }
 
     prepared = chat.prepare_conversation_key_change(
         ConversationKeyChangeParams(
@@ -590,30 +663,8 @@ Every send and prepare result also includes `requestBody` (ready-to-post `snake_
         )
     )
     resp = client.chat.add_conversation_keys(
-        "RECIPIENT_USER_ID",
-        {
-            "conversation_key_version": prepared["conversation_key_version"],
-            "conversation_participant_keys": [
-                {
-                    "user_id": pk["user_id"],
-                    "encrypted_conversation_key": pk["encrypted_key"],
-                    "public_key_version": pk["public_key_version"],
-                }
-                for pk in prepared["participant_keys"]
-            ],
-            "action_signatures": [
-                {
-                    "message_id": sig["message_id"],
-                    "encoded_message_event_detail": sig["encoded_message_event_detail"],
-                    "message_event_signature": {
-                        "signature": sig["signature"],
-                        "public_key_version": sig["public_key_version"],
-                        "signature_version": sig["signature_version"],
-                    },
-                }
-                for sig in prepared["action_signatures"]
-            ],
-        },
+        prepared["rest_conversation_id"],
+        prepared["request_body"],
     )
     conversation_id = resp.data["conversation_id"]  # canonical id for later requests
     sequence_id = resp.data["sequence_id"]
@@ -624,10 +675,15 @@ Every send and prepare result also includes `requestBody` (ready-to-post `snake_
   <Tab title="TypeScript">
     ```typescript
     async function publicKeyInput(userId: string) {
-      const r = (await client.chat.getUserPublicKeys(userId, {
-        publicKeyFields: ['public_key_version', 'public_key'],
+      const r = (await client.users.getPublicKey(userId, {
+        publicKeyFields: ['public_key_version', 'public_key', 'connected_apps'],
       })).data[0];
-      return { userId, publicKey: r.public_key, keyVersion: r.public_key_version };
+      return {
+        userId,
+        identityPublicKey: r.public_key,
+        publicKeyVersion: r.public_key_version,
+        connectedApps: r.connected_apps,
+      };
     }
 
     // Omit conversationId for a new 1:1; pass the id to rotate later
@@ -637,23 +693,10 @@ Every send and prepare result also includes `requestBody` (ready-to-post `snake_
         await publicKeyInput('RECIPIENT_USER_ID'),
       ],
     });
-    const resp = await client.chat.addConversationKeys('RECIPIENT_USER_ID', {
-      conversation_key_version: prepared.conversationKeyVersion,
-      conversation_participant_keys: prepared.participantKeys.map((pk) => ({
-        user_id: pk.userId,
-        encrypted_conversation_key: pk.encryptedKey,
-        public_key_version: pk.publicKeyVersion,
-      })),
-      action_signatures: prepared.actionSignatures.map((sig) => ({
-        message_id: sig.messageId,
-        encoded_message_event_detail: sig.encodedMessageEventDetail,
-        message_event_signature: {
-          signature: sig.signature,
-          public_key_version: sig.publicKeyVersion,
-          signature_version: sig.signatureVersion,
-        },
-      })),
-    });
+    const resp = await client.chat.addConversationKeys(
+      prepared.restConversationId,
+      prepared.requestBody,
+    );
     const conversationId = resp.data.conversation_id; // canonical id for later requests
     const sequenceId = resp.data.sequence_id;
     const convKey = prepared.conversationKey;
@@ -663,46 +706,18 @@ Every send and prepare result also includes `requestBody` (ready-to-post `snake_
   <Tab title="Rust">
     ```rust
     // public_key_inputs: Vec<PublicKeyInput> from GET public keys
-    // (user_id, public_key, key_version ← public_key_version)
+    // (user_id, identity_public_key <- public_key, public_key_version)
     // New 1:1; set params.conversation_id = Some(id) to rotate later
     let prepared = chat.prepare_conversation_key_change(
         &ConversationKeyChangeParams::new(public_key_inputs),
     )?;
-    let participant_keys: Vec<_> = prepared
-        .participant_keys
-        .iter()
-        .map(|pk| {
-            serde_json::json!({
-                "user_id": pk.user_id,
-                "encrypted_conversation_key": pk.encrypted_key,
-                "public_key_version": pk.public_key_version,
-            })
-        })
-        .collect();
-    let action_signatures: Vec<_> = prepared
-        .action_signatures
-        .iter()
-        .map(|sig| {
-            serde_json::json!({
-                "message_id": sig.message_id,
-                "encoded_message_event_detail": sig.encoded_message_event_detail,
-                "message_event_signature": {
-                    "signature": sig.signature,
-                    "public_key_version": sig.public_key_version,
-                    "signature_version": sig.signature_version,
-                },
-            })
-        })
-        .collect();
-    let body = serde_json::json!({
-        "conversation_key_version": prepared.conversation_key_version,
-        "conversation_participant_keys": participant_keys,
-        "action_signatures": action_signatures,
-    });
     let resp: serde_json::Value = http
-        .post(format!("https://api.x.com/2/chat/conversations/{recipient_id}/keys"))
+        .post(format!(
+            "https://api.x.com/2/chat/conversations/{}/keys",
+            prepared.rest_conversation_id
+        ))
         .header("Authorization", &auth)
-        .json(&body)
+        .json(&prepared.request_body)
         .send()?
         .json()?;
     // Canonical id for later requests
@@ -714,42 +729,20 @@ Every send and prepare result also includes `requestBody` (ready-to-post `snake_
   </Tab>
   <Tab title="Go">
     ```go
-    // KeyVersion comes from the public_key_version field on each record
+    // PublicKeyVersion comes from the public_key_version field on each record
     prepared, err := chat.PrepareConversationKeyChange(chatxdk.ConversationKeyChangeParams{
         PublicKeys: []chatxdk.PublicKeyInput{
-            {UserID: myUserID, PublicKey: myIdentityPubB64, KeyVersion: myKeyVersion},
-            {UserID: recipientID, PublicKey: theirIdentityPubB64, KeyVersion: theirKeyVersion},
+            {UserID: myUserID, IdentityPublicKey: myIdentityPubB64, PublicKeyVersion: myKeyVersion},
+            {UserID: recipientID, IdentityPublicKey: theirIdentityPubB64, PublicKeyVersion: theirKeyVersion},
         },
         // ConversationID empty for a new 1:1; pass the id to rotate later
     })
-    var parts []map[string]string
-    for _, pk := range prepared.ParticipantKeys {
-        parts = append(parts, map[string]string{
-            "user_id":                    pk.UserID,
-            "encrypted_conversation_key": pk.EncryptedKey,
-            "public_key_version":         pk.PublicKeyVersion,
-        })
+    if err != nil {
+        log.Fatal(err)
     }
-    var sigs []map[string]any
-    for _, sig := range prepared.ActionSignatures {
-        sigs = append(sigs, map[string]any{
-            "message_id":                   sig.MessageID,
-            "encoded_message_event_detail": sig.EncodedMessageEventDetail,
-            "message_event_signature": map[string]string{
-                "signature":          sig.Signature,
-                "public_key_version": sig.PublicKeyVersion,
-                "signature_version":  sig.SignatureVersion,
-            },
-        })
-    }
-    body, _ := json.Marshal(map[string]any{
-        "conversation_key_version":      prepared.ConversationKeyVersion,
-        "conversation_participant_keys": parts,
-        "action_signatures":             sigs,
-    })
     req, _ := http.NewRequest(http.MethodPost,
-        "https://api.x.com/2/chat/conversations/"+recipientID+"/keys",
-        bytes.NewReader(body))
+        "https://api.x.com/2/chat/conversations/"+prepared.RestConversationID+"/keys",
+        bytes.NewReader(prepared.RequestBody))
     req.Header.Set("Authorization", "Bearer "+accessToken)
     req.Header.Set("Content-Type", "application/json")
     resp, err := httpClient.Do(req)
@@ -761,77 +754,38 @@ Every send and prepare result also includes `requestBody` (ready-to-post `snake_
   </Tab>
   <Tab title="C#">
     ```csharp
-    // KeyVersion comes from the public_key_version field on each record
+    // PublicKeyVersion comes from the public_key_version field on each record
     var prepared = chat.PrepareConversationKeyChange(new ConversationKeyChangeParams(new[] {
-        new PublicKeyInput { UserId = myUserId, PublicKey = myPk, KeyVersion = myVer },
-        new PublicKeyInput { UserId = recipientId, PublicKey = theirPk, KeyVersion = theirVer },
+        new PublicKeyInput { UserId = myUserId, IdentityPublicKey = myPk, PublicKeyVersion = myVer },
+        new PublicKeyInput { UserId = recipientId, IdentityPublicKey = theirPk, PublicKeyVersion = theirVer },
     })); // ConversationId null for a new 1:1; set it to rotate later
-    var keysBody = new {
-        conversation_key_version = prepared.ConversationKeyVersion,
-        conversation_participant_keys = prepared.ParticipantKeys.Select(pk => new {
-            user_id = pk.UserId,
-            encrypted_conversation_key = pk.EncryptedKey,
-            public_key_version = pk.PublicKeyVersion,
-        }),
-        action_signatures = prepared.ActionSignatures.Select(sig => new {
-            message_id = sig.MessageId,
-            encoded_message_event_detail = sig.EncodedMessageEventDetail,
-            message_event_signature = new {
-                signature = sig.Signature,
-                public_key_version = sig.PublicKeyVersion,
-                signature_version = sig.SignatureVersion,
-            },
-        }),
-    };
-    var json = System.Text.Json.JsonSerializer.Serialize(keysBody);
-    using var content = new StringContent(json, Encoding.UTF8, "application/json");
+    using var content = new StringContent(
+        prepared.RequestBody.GetRawText(), Encoding.UTF8, "application/json");
     using var resp = await http.PostAsync(
-        $"https://api.x.com/2/chat/conversations/{Uri.EscapeDataString(recipientId)}/keys",
+        $"https://api.x.com/2/chat/conversations/{Uri.EscapeDataString(prepared.RestConversationId)}/keys",
         content);
     resp.EnsureSuccessStatusCode();
     var data = System.Text.Json.JsonDocument.Parse(await resp.Content.ReadAsStringAsync())
         .RootElement.GetProperty("data");
     string conversationId = data.GetProperty("conversation_id").GetString()!; // canonical id
-    byte[] convKey = prepared.ConversationKey!;
+    byte[] convKey = prepared.ConversationKey;
     string convKeyVersion = prepared.ConversationKeyVersion;
     ```
   </Tab>
   <Tab title="Java">
     ```java
-    // keyVersion comes from the public_key_version field on each record
-    PublicKeyInput mine = new PublicKeyInput();
-    mine.userId = myUserId; mine.publicKey = myIdentityPubB64; mine.keyVersion = myKeyVersion;
-    PublicKeyInput theirs = new PublicKeyInput();
-    theirs.userId = recipientId; theirs.publicKey = theirIdentityPubB64; theirs.keyVersion = theirKeyVersion;
+    // publicKeyVersion comes from the public_key_version field on each record
+    PublicKeyInput mine = new PublicKeyInput(myUserId, myIdentityPubB64, myKeyVersion);
+    PublicKeyInput theirs = new PublicKeyInput(recipientId, theirIdentityPubB64, theirKeyVersion);
 
     // conversationId stays null for a new 1:1; set it to rotate later
     PreparedConversationChange prepared =
         chat.prepareConversationKeyChange(new ConversationKeyChangeParams(List.of(mine, theirs)));
 
-    List<Map<String, String>> parts = new ArrayList<>();
-    for (var pk : prepared.participantKeys) {
-        parts.add(Map.of(
-            "user_id", pk.userId,
-            "encrypted_conversation_key", pk.encryptedKey,
-            "public_key_version", pk.publicKeyVersion));
-    }
-    List<Map<String, Object>> sigs = new ArrayList<>();
-    for (var sig : prepared.actionSignatures) {
-        sigs.add(Map.of(
-            "message_id", sig.messageId,
-            "encoded_message_event_detail", sig.encodedMessageEventDetail,
-            "message_event_signature", Map.of(
-                "signature", sig.signature,
-                "public_key_version", sig.publicKeyVersion,
-                "signature_version", sig.signatureVersion)));
-    }
     ObjectMapper mapper = new ObjectMapper();
-    String body = mapper.writeValueAsString(Map.of(
-        "conversation_key_version", prepared.conversationKeyVersion,
-        "conversation_participant_keys", parts,
-        "action_signatures", sigs));
+    String body = mapper.writeValueAsString(prepared.requestBody);
     HttpRequest req = HttpRequest.newBuilder()
-        .uri(URI.create("https://api.x.com/2/chat/conversations/" + recipientId + "/keys"))
+        .uri(URI.create("https://api.x.com/2/chat/conversations/" + prepared.restConversationId + "/keys"))
         .header("Authorization", "Bearer " + accessToken)
         .header("Content-Type", "application/json")
         .POST(HttpRequest.BodyPublishers.ofString(body))
@@ -843,21 +797,58 @@ Every send and prepare result also includes `requestBody` (ready-to-post `snake_
     String convKeyVersion = prepared.conversationKeyVersion;
     ```
   </Tab>
+  <Tab title="Ruby">
+    ```ruby
+    prepared = chat.prepare_conversation_key_change(
+      ChatXdk::ConversationKeyChangeParams.new(
+        public_keys: [
+          ChatXdk::PublicKeyInput.new(user_id: my_user_id, identity_public_key: my_pk, public_key_version: my_ver),
+          ChatXdk::PublicKeyInput.new(user_id: recipient_id, identity_public_key: their_pk, public_key_version: their_ver)
+        ]
+      )
+    )
+    resp = client.chat.add_conversation_keys(prepared.rest_conversation_id, body: prepared.request_body)
+    conversation_id = resp.dig("data", "conversation_id") # canonical id for later requests
+    conv_key = prepared.conversation_key
+    conv_key_version = prepared.conversation_key_version
+    ```
+  </Tab>
+  <Tab title="PHP">
+    ```php
+    use XDevPlatform\ChatXdk\ConversationKeyChangeParams;
+    use XDevPlatform\ChatXdk\PublicKeyInput;
+
+    $prepared = $chat->prepareConversationKeyChange(new ConversationKeyChangeParams(
+        publicKeys: [
+            new PublicKeyInput($myUserId, $myPk, $myVer),
+            new PublicKeyInput($recipientId, $theirPk, $theirVer),
+        ],
+    ));
+    $resp = $http->post(
+        "https://api.x.com/2/chat/conversations/{$prepared->restConversationId}/keys",
+        $prepared->requestBody,
+    );
+    $conversationId = $resp['data']['conversation_id']; // canonical id for later requests
+    $convKey = $prepared->conversationKey;
+    $convKeyVersion = $prepared->conversationKeyVersion;
+    ```
+  </Tab>
 </Tabs>
 
 ---
 
 ## 5. Send a message
 
-Encrypt with the **raw** conversation key from step 4. The SDK generates the message id (a UUID), embeds it in the signed event, and returns it on the payload; you never mint one yourself. On the send request, map:
+Encrypt with the **raw** conversation key from step 4. The SDK generates the message id (a UUID), embeds it in the signed event, and returns it on the payload; you never mint one yourself. Every `SendPayload` also includes `request_body` (`requestBody` / `RequestBody`) and `rest_conversation_id` (`restConversationId` / `RestConversationID`) ready to POST verbatim, or you can map the fields individually:
 
 | Chat XDK field | Request body field |
 |:---------------|:-------------------|
-| `encrypted_content` / `encryptedContent` / `EncryptedContent` | `encoded_message_create_event` |
-| `encoded_event_signature` / `encodedEventSignature` / `EncodedEventSignature` | `encoded_message_event_signature` |
-| Payload `message_id` / `messageId` / `MessageId` | `message_id` |
+| `encoded_message_create_event` / `encodedMessageCreateEvent` / `EncodedMessageCreateEvent` | `encoded_message_create_event` |
+| `encoded_message_event_signature` / `encodedMessageEventSignature` / `EncodedMessageEventSignature` | `encoded_message_event_signature` |
+| `message_id` / `messageId` / `MessageID` / `MessageId` | `message_id` |
+| `xdk_version` / `xdkVersion` / `XdkVersion` | `xdk_version` |
 
-Use a **hyphenated** conversation id in the URL path when the API requires it (`:` → `-`). The SDK itself is flexible: `encrypt_message` and `encrypt_reply` accept the id in any form you hold (`A:B` from events, `A-B` from listings or URL paths in either order, or just the recipient's user id) and canonicalize it before signing. Group ids (prefixed with `g`) pass through unchanged.
+Use a **hyphenated** conversation id in the URL path when the API requires it (`:` → `-`), or use `payload.rest_conversation_id`. The SDK itself is flexible: `encrypt_message` and `encrypt_reply` accept the id in any form you hold (`A:B` from events, `A-B` from listings or URL paths in either order, or just the recipient's user id in direct-account mode) and canonicalize it before signing. Group ids (prefixed with `g`) pass through unchanged.
 
 <Tabs>
   <Tab title="Python">
@@ -875,11 +866,12 @@ Use a **hyphenated** conversation id in the URL path when the API requires it (`
         )
     )
     client.chat.send_message(
-        "RECIPIENT_USER_ID",
+        payload.rest_conversation_id,
         SendMessageRequest(
             message_id=payload.message_id,  # SDK-generated, embedded in the signed event
-            encoded_message_create_event=payload.encrypted_content,
-            encoded_message_event_signature=payload.encoded_event_signature,
+            encoded_message_create_event=payload.encoded_message_create_event,
+            encoded_message_event_signature=payload.encoded_message_event_signature,
+            xdk_version=payload.xdk_version,
         ),
     )
     ```
@@ -893,10 +885,11 @@ Use a **hyphenated** conversation id in the URL path when the API requires it (`
       conversationKey: convKey,
       conversationKeyVersion: convKeyVersion,
     });
-    await client.chat.sendMessage('RECIPIENT_USER_ID', {
+    await client.chat.sendMessage(payload.restConversationId, {
       message_id: payload.messageId, // SDK-generated, embedded in the signed event
-      encoded_message_create_event: payload.encryptedContent,
-      encoded_message_event_signature: payload.encodedEventSignature,
+      encoded_message_create_event: payload.encodedMessageCreateEvent,
+      encoded_message_event_signature: payload.encodedMessageEventSignature,
+      xdk_version: payload.xdkVersion,
     });
     ```
   </Tab>
@@ -909,17 +902,13 @@ Use a **hyphenated** conversation id in the URL path when the API requires it (`
         &EncryptMessageParams::new(&conversation_id, "Hello!")
             .with_conversation_key(conv_key, &conv_key_version),
     )?;
-    let body = serde_json::json!({
-        // SDK-generated, embedded in the signed event
-        "message_id": payload.message_id,
-        "encoded_message_create_event": payload.encrypted_content,
-        "encoded_message_event_signature": payload.encoded_event_signature,
-    });
-    let path_id = conversation_id.replace(':', "-");
-    http.post(format!("https://api.x.com/2/chat/conversations/{path_id}/messages"))
-        .header("Authorization", &auth)
-        .json(&body)
-        .send()?;
+    http.post(format!(
+        "https://api.x.com/2/chat/conversations/{}/messages",
+        payload.rest_conversation_id
+    ))
+    .header("Authorization", &auth)
+    .json(&payload.request_body)
+    .send()?;
     ```
   </Tab>
   <Tab title="Go">
@@ -934,16 +923,9 @@ Use a **hyphenated** conversation id in the URL path when the API requires it (`
     if err != nil {
         log.Fatal(err)
     }
-    body, _ := json.Marshal(map[string]string{
-        // SDK-generated, embedded in the signed event
-        "message_id":                      payload.MessageID,
-        "encoded_message_create_event":    payload.EncryptedContent,
-        "encoded_message_event_signature": payload.EncodedEventSignature,
-    })
-    pathID := strings.ReplaceAll(conversationID, ":", "-")
     req, _ := http.NewRequest(http.MethodPost,
-        "https://api.x.com/2/chat/conversations/"+pathID+"/messages",
-        bytes.NewReader(body))
+        "https://api.x.com/2/chat/conversations/"+payload.RestConversationID+"/messages",
+        bytes.NewReader(payload.RequestBody))
     req.Header.Set("Authorization", "Bearer "+accessToken)
     req.Header.Set("Content-Type", "application/json")
     resp, err := httpClient.Do(req)
@@ -957,16 +939,10 @@ Use a **hyphenated** conversation id in the URL path when the API requires it (`
         ConversationKey = convKey,
         ConversationKeyVersion = convKeyVersion,
     });
-    var sendJson = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, string> {
-        // SDK-generated, embedded in the signed event
-        ["message_id"] = payload.MessageId,
-        ["encoded_message_create_event"] = payload.EncryptedContent,
-        ["encoded_message_event_signature"] = payload.EncodedEventSignature,
-    });
-    using var content = new StringContent(sendJson, Encoding.UTF8, "application/json");
-    var pathId = conversationId.Replace(':', '-');
+    using var content = new StringContent(
+        payload.RequestBody.GetRawText(), Encoding.UTF8, "application/json");
     using var resp = await http.PostAsync(
-        $"https://api.x.com/2/chat/conversations/{Uri.EscapeDataString(pathId)}/messages",
+        $"https://api.x.com/2/chat/conversations/{Uri.EscapeDataString(payload.RestConversationId)}/messages",
         content);
     resp.EnsureSuccessStatusCode();
     ```
@@ -979,19 +955,45 @@ Use a **hyphenated** conversation id in the URL path when the API requires it (`
     params.conversationKeyVersion = convKeyVersion;
     SendPayload payload = chat.encryptMessage(params);
 
-    String pathId = conversationId.replace(':', '-');
-    String sendJson = new ObjectMapper().writeValueAsString(Map.of(
-        // SDK-generated, embedded in the signed event
-        "message_id", payload.messageId,
-        "encoded_message_create_event", payload.encryptedContent,
-        "encoded_message_event_signature", payload.encodedEventSignature));
+    String sendJson = new ObjectMapper().writeValueAsString(payload.requestBody);
     HttpRequest req = HttpRequest.newBuilder()
-        .uri(URI.create("https://api.x.com/2/chat/conversations/" + pathId + "/messages"))
+        .uri(URI.create("https://api.x.com/2/chat/conversations/" + payload.restConversationId + "/messages"))
         .header("Authorization", "Bearer " + accessToken)
         .header("Content-Type", "application/json")
         .POST(HttpRequest.BodyPublishers.ofString(sendJson))
         .build();
     http.send(req, HttpResponse.BodyHandlers.ofString());
+    ```
+  </Tab>
+  <Tab title="Ruby">
+    ```ruby
+    # Sender identity resolves from set_identity (step 2)
+    payload = chat.encrypt_message(
+      ChatXdk::EncryptMessageParams.new(
+        conversation_id: conversation_id,
+        text: "Hello!",
+        conversation_key: conv_key,
+        conversation_key_version: conv_key_version
+      )
+    )
+    client.chat.send_message(payload.rest_conversation_id, body: payload.request_body)
+    ```
+  </Tab>
+  <Tab title="PHP">
+    ```php
+    use XDevPlatform\ChatXdk\EncryptMessageParams;
+
+    // Sender identity resolves from setIdentity (step 2)
+    $payload = $chat->encryptMessage(new EncryptMessageParams(
+        conversationId: $conversationId,
+        text: 'Hello!',
+        conversationKey: $convKey,
+        conversationKeyVersion: $convKeyVersion,
+    ));
+    $http->post(
+        "https://api.x.com/2/chat/conversations/{$payload->restConversationId}/messages",
+        $payload->requestBody,
+    );
     ```
   </Tab>
 </Tabs>
@@ -1017,8 +1019,8 @@ Use [webhooks or the activity stream](/xchat/real-time-events) for live traffic,
     ```python
     # Once per process: fill the signing-key store and enable the key cache
     def signing_keys_for(user_id: str) -> list[dict]:
-        resp = client.chat.get_user_public_keys(
-            user_id,
+        resp = client.users.get_public_key(
+            id=user_id,
             public_key_fields=[
                 "public_key_version", "public_key", "signing_public_key", "identity_public_key_signature",
             ],
@@ -1065,7 +1067,7 @@ Use [webhooks or the activity stream](/xchat/real-time-events) for live traffic,
     ```typescript
     // Once per process: fill the signing-key store and enable the key cache
     async function signingKeysFor(userId: string) {
-      const resp = await client.chat.getUserPublicKeys(userId, {
+      const resp = await client.users.getPublicKey(userId, {
         publicKeyFields: [
           'public_key_version', 'public_key', 'signing_public_key', 'identity_public_key_signature',
         ],
@@ -1215,6 +1217,52 @@ Use [webhooks or the activity stream](/xchat/real-time-events) for live traffic,
     JsonNode evt = chat.decryptEvent(new DecryptEventParams(encodedEvent));
     if ("Message".equals(evt.path("type").asText())) {
         System.out.println(evt.path("content").path("text").asText());
+    }
+    ```
+  </Tab>
+  <Tab title="Ruby">
+    ```ruby
+    chat.set_signing_keys(participant_signing_keys)
+    chat.set_cache_keys(true)
+
+    # Initial load: batch decrypt; per-event failures land in result.errors
+    result = chat.decrypt_events(ChatXdk::DecryptEventsParams.new(events: all_events_b64))
+    result.events.each do |dm|
+      ev = dm.event
+      puts "#{ev['sender_id']}: #{ev.dig('content', 'text')}" if ev["type"] == "Message"
+    end
+
+    # Live traffic: verify any rotation first so it enters the key cache
+    if key_change_b64 && !key_change_b64.empty?
+      chat.decrypt_events(ChatXdk::DecryptEventsParams.new(events: [key_change_b64]))
+    end
+    evt = chat.decrypt_event(ChatXdk::DecryptEventParams.new(event_b64: encoded_event))
+    puts evt.dig("content", "text") if evt["type"] == "Message"
+    ```
+  </Tab>
+  <Tab title="PHP">
+    ```php
+    use XDevPlatform\ChatXdk\DecryptEventParams;
+    use XDevPlatform\ChatXdk\DecryptEventsParams;
+
+    $chat->setSigningKeys($participantSigningKeys);
+    $chat->setCacheKeys(true);
+
+    // Initial load: batch decrypt; per-event failures land in $result->errors
+    $result = $chat->decryptEvents(new DecryptEventsParams($allEventsB64));
+    foreach ($result->events as $dm) {
+        if (($dm->event['type'] ?? null) === 'Message') {
+            echo ($dm->event['sender_id'] ?? '') . ': ' . ($dm->event['content']['text'] ?? '') . "\n";
+        }
+    }
+
+    // Live traffic: verify any rotation first so it enters the key cache
+    if (!empty($keyChangeB64)) {
+        $chat->decryptEvents(new DecryptEventsParams([$keyChangeB64]));
+    }
+    $evt = $chat->decryptEvent(new DecryptEventParams($encodedEvent));
+    if (($evt['type'] ?? null) === 'Message') {
+        echo ($evt['content']['text'] ?? '') . "\n";
     }
     ```
   </Tab>

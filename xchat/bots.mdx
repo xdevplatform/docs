@@ -15,7 +15,7 @@ Endpoint details are under **API reference → Bots**.
 
 ## Authentication
 
-All six bot endpoints use **OAuth 2.0 app-only** auth: authenticate with your app's bearer token. No user context and no OAuth scopes are required to call them.
+All six bot endpoints accept **OAuth 2.0 app-only** auth (your app's bearer token, with no user context or OAuth scopes required). `POST /2/bots`, `DELETE /2/bots/:id`, and `POST /2/bots/:id/token` also accept an **OAuth 2.0 user token** when the authenticating user is an admin of the project's developer account.
 
 Every operation is scoped to the calling app's project. You can only list and manage bots that belong to that project.
 
@@ -25,7 +25,7 @@ Every operation is scoped to the calling app's project. You can only list and ma
 
 - [`POST /2/bots`](/x-api/bots/create-a-bot) and [`POST /2/bots/:id/token`](/x-api/bots/rotate-bot-token) mint the bot's bearer token (format `xcbot_…`). The token is returned **once** and can never be retrieved again. Store it on receipt.
 - A bot has **one active token**: any mint revokes the previously outstanding token(s).
-- Token scopes default to `dm.read, dm.write, tweet.read, users.read, media`. A request may narrow to a subset of that set; requesting anything outside it returns a 400. The response includes `expires_at` (epoch milliseconds) and `scopes`.
+- Token scopes default to `dm.read, dm.write, tweet.read, users.read, media`. A request may narrow to a subset of that set; requesting anything outside it returns a 400. The response includes `token_expires_at_ms` (epoch milliseconds) and `scopes`.
 - [`DELETE /2/bots/:id/token`](/x-api/bots/revoke-bot-token) revokes without minting a replacement, as a standard OAuth2-style kill switch. It responds with `{"data":{"revoked":true}}`. The account survives; rotate later to re-activate.
 
 ---
@@ -34,10 +34,10 @@ Every operation is scoped to the calling app's project. You can only list and ma
 
 | Endpoint | What it does |
 |:---------|:-------------|
-| [`POST /2/bots`](/x-api/bots/create-a-bot) | Create a bot. Body: `handle` (required, 1–15 chars, letters/digits/underscore), `display_name` (optional, ≤50 chars, defaults to handle), `scopes` (optional subset). Returns 201 with `{id, username, name, token, expires_at, scopes}` |
+| [`POST /2/bots`](/x-api/bots/create-a-bot) | Create a bot. Body: `handle` (required, 5–15 chars, letters/digits/underscore), `display_name` (optional, ≤50 chars, defaults to handle), `org_only` (optional boolean, default `false`), `scopes` (optional subset). Returns 201 with `{id, username, name, token, token_expires_at_ms, scopes, org_only}` |
 | [`GET /2/bots`](/x-api/bots/get-bots) | List the project's bots: `{"data":[{id, name, username}], "meta":{result_count, max_bots}}` |
 | [`POST /2/bots/:id/token`](/x-api/bots/rotate-bot-token) | Rotate: mints a new token, revokes the old. Body: optional `scopes` |
-| [`PUT /2/bots/:id`](/x-api/bots/update-bot) | Update identity: `handle`, `display_name`, `dm_permission` (`everyone` \| `premium` \| `no_one`); at least one field. Returns `{"data":{"updated":true}}` |
+| [`PUT /2/bots/:id`](/x-api/bots/update-bot) | Update identity: `handle`, `display_name`, `dm_permission` (`everyone` \| `premium`; `no_one` is deprecated); at least one field. Returns `{"data":{"updated":true}}` |
 | [`DELETE /2/bots/:id/token`](/x-api/bots/revoke-bot-token) | Revoke tokens, keep the bot |
 | [`DELETE /2/bots/:id`](/x-api/bots/delete-bot) | Delete: revokes tokens, permanently destroys the bot's X account, removes it from the project. Returns `{"data":{"deleted":true}}` |
 
@@ -84,7 +84,7 @@ Authorization: Bearer <app bearer token>
     "username": "my_support_bot",
     "name": "Support Bot",
     "token": "xcbot_…",
-    "expires_at": 1787761273000,
+    "token_expires_at_ms": 1787761273000,
     "scopes": ["dm.read", "dm.write", "tweet.read", "users.read", "media"]
   }
 }

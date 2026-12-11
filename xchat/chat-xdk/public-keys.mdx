@@ -62,7 +62,7 @@ Register a hook that takes a list of user IDs and returns a map from each user I
     def resolve_public_keys(user_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
         records: dict[str, list[dict[str, Any]]] = {}
         for user_id in user_ids:
-            resp = client.chat.get_user_public_keys(user_id)
+            resp = client.users.get_public_key(id=user_id)
             if resp.data:
                 records[user_id] = resp.data
         return records
@@ -138,15 +138,29 @@ Register a hook that takes a list of user IDs and returns a map from each user I
     end
     ```
   </Tab>
+  <Tab title="PHP">
+    ```php
+    $chat->setResolvePublicKeys(function (array $userIds): array {
+        $records = [];
+        foreach ($userIds as $userId) {
+            $found = fetchPublicKeys($userId);
+            if ($found !== []) {
+                $records[$userId] = $found;
+            }
+        }
+        return $records;
+    });
+    ```
+  </Tab>
 </Tabs>
 
 ### Which methods call the hook
 
-In JavaScript and .NET, the hook is asynchronous, so only `*Async` methods invoke it. Synchronous methods never call the hook. In Python, Go, Rust, Java, and Ruby, the hook runs synchronously on the calling thread inside the regular methods.
+In JavaScript and .NET, the hook is asynchronous, so only `*Async` methods invoke it. Synchronous methods never call the hook. In Python, Go, Rust, Java, Ruby, and PHP, the hook runs synchronously on the calling thread inside the regular methods.
 
 | Binding | Methods that invoke `resolvePublicKeys` |
 |:--------|:----------------------------------------|
-| **JavaScript and TypeScript** | `decryptEventsAsync`, `prepareConversationKeyChangeAsync`, `prepareGroupCreateAsync`, `prepareGroupMembersChangeAsync`, `prepareGroupMembersRemoveAsync`, `recoverSendAsync`, and in connected-app mode (or with `resolveConversationKeys`) the send and read-receipt `*Async` methods (`encryptMessageAsync`, `encryptReplyAsync`, `encryptForwardAsync`, `encryptAddReactionAsync`, `encryptRemoveReactionAsync`, `encryptEditAsync`, `prepareMarkConversationReadAsync`, `encryptFileAsync`, `fileEncryptorAsync`, and group metadata `*Async` prepares) |
+| **JavaScript and TypeScript** | `decryptEventsAsync`, `prepareConversationKeyChangeAsync`, `prepareGroupCreateAsync`, `prepareGroupMembersChangeAsync`, `prepareGroupMembersRemoveAsync`, `recoverSendAsync`, and in connected-app mode (or with `resolveConversationKeys`) the send and action `*Async` methods (`encryptMessageAsync`, `encryptReplyAsync`, `encryptForwardAsync`, `encryptAddReactionAsync`, `encryptRemoveReactionAsync`, `encryptEditAsync`, `encryptFileAsync`, `fileEncryptorAsync`, `prepareMarkConversationReadAsync`, `prepareMessageDeleteAsync`, `prepareConversationDeleteAsync`, `prepareConversationArchiveAsync`, `prepareConversationMuteAsync`, `prepareMessageTtlChangeAsync`, `prepareMessageTtlRemoveAsync`, `prepareScreenCaptureAsync`, and the `prepareGroup*Async` methods) |
 | **C# (.NET)** | The matching `PascalCase` `*Async` methods (`DecryptEventsAsync`, `PrepareConversationKeyChangeAsync`, `EncryptMessageAsync`, `PrepareMarkConversationReadAsync`, `RecoverSendAsync`, and the other `*Async` wrappers) |
 | **Python, Go, Rust, Java, Ruby, PHP** | `decrypt_events`, the four key-change prepare methods (`prepare_conversation_key_change`, `prepare_group_create`, `prepare_group_members_change`, `prepare_group_members_remove`), `add_conversation_keys`, `recover_send`, and in connected-app mode or with `resolve_conversation_keys` the send and action prepare methods |
 
@@ -178,6 +192,54 @@ If your hook throws an exception or returns an error, that failure propagates di
         peer_id: peer_public_keys_response.data,
         connected_user_id: connected_user_public_keys_response.data,
     })
+    ```
+  </Tab>
+  <Tab title="Go">
+    ```go
+    _ = chat.AddPublicKeys(map[string][]chatxdk.PublicKeyRecord{
+        peerID:          peerPublicKeys,
+        connectedUserID: connectedUserPublicKeys,
+    })
+    ```
+  </Tab>
+  <Tab title="Rust">
+    ```rust
+    chat.add_public_keys(&std::collections::HashMap::from([
+        (peer_id.to_string(), peer_public_keys),
+        (connected_user_id.to_string(), connected_user_public_keys),
+    ]));
+    ```
+  </Tab>
+  <Tab title="C#">
+    ```csharp
+    chat.AddPublicKeys(new Dictionary<string, IReadOnlyList<PublicKeyRecord>>
+    {
+        [peerId] = peerPublicKeys,
+        [connectedUserId] = connectedUserPublicKeys,
+    });
+    ```
+  </Tab>
+  <Tab title="Java">
+    ```java
+    chat.addPublicKeys(Map.of(
+        peerId, peerPublicKeys,
+        connectedUserId, connectedUserPublicKeys));
+    ```
+  </Tab>
+  <Tab title="Ruby">
+    ```ruby
+    chat.add_public_keys(
+      peer_id => peer_public_keys_response["data"],
+      connected_user_id => connected_user_public_keys_response["data"]
+    )
+    ```
+  </Tab>
+  <Tab title="PHP">
+    ```php
+    $chat->addPublicKeys([
+        $peerId => $peerPublicKeysResponse['data'],
+        $connectedUserId => $connectedUserPublicKeysResponse['data'],
+    ]);
     ```
   </Tab>
 </Tabs>
@@ -314,7 +376,7 @@ export function chatFor(account: { id: string; privateKeys: Uint8Array; signingK
 }
 ```
 
-In Python, Go, Rust, Java, and Ruby, the hook runs on the calling thread, so protect any shared map with a mutex or concurrent map. Complete tested multi-user caches for every binding live in [chat-xdk examples](https://github.com/xdevplatform/chat-xdk/tree/main/examples).
+In Python, Go, Rust, Java, Ruby, and PHP, the hook runs on the calling thread, so protect any shared map with a mutex or concurrent map. Complete tested multi-user caches for every binding live in [chat-xdk examples](https://github.com/xdevplatform/chat-xdk/tree/main/examples).
 
 ---
 

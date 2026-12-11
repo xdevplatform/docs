@@ -162,6 +162,22 @@ Passing `signingKeyVersion` on `importKeys` or `setIdentity` also tells the SDK 
     end
     ```
   </Tab>
+  <Tab title="PHP">
+    ```php
+    use XDevPlatform\ChatXdk\Chat;
+    use XDevPlatform\ChatXdk\ImportKeysParams;
+    use XDevPlatform\ChatXdk\SetIdentityParams;
+
+    $appChat = new Chat();
+    $appChat->setResolvePublicKeys($resolvePublicKeys);
+    $appChat->importKeys(new ImportKeysParams($appOwnerKeyBytes, signingKeyVersion: $appOwnerKeyVersion));
+    $appChat->setIdentity(new SetIdentityParams(
+        userId: $appOwnerId,
+        signingKeyVersion: $appOwnerKeyVersion,
+        clientAppId: $clientAppId, // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
+    ));
+    ```
+  </Tab>
 </Tabs>
 
 Because connected-app mode applies to the whole `Chat` session, create a separate `Chat` instance **without** `clientAppId` if the app owner also sends direct messages as its own account or manages groups or self-DMs. See [Connected apps](/xchat/chat-xdk/connected-apps) for the full walkthrough.
@@ -303,6 +319,18 @@ Omit `clientAppId` on `setIdentity` so every encrypt and prepare call signs dire
     end
     ```
   </Tab>
+  <Tab title="PHP">
+    ```php
+    use XDevPlatform\ChatXdk\Chat;
+    use XDevPlatform\ChatXdk\ImportKeysParams;
+    use XDevPlatform\ChatXdk\SetIdentityParams;
+
+    $chat = new Chat();
+    $chat->setResolvePublicKeys($resolvePublicKeys);
+    $chat->importKeys(new ImportKeysParams($accountKeyBytes, signingKeyVersion: $signingKeyVersion));
+    $chat->setIdentity(new SetIdentityParams($accountUserId, $signingKeyVersion));
+    ```
+  </Tab>
 </Tabs>
 
 ---
@@ -317,8 +345,8 @@ If your app owner account (or a new bot or self-hosted account) has no registere
 
 1. Create a `Chat` instance without a `juiceboxConfig` (X creates the account's `juicebox_config` when you register the public key).
 2. Call `generateKeypairs()` to create fresh identity and signing keypairs and get a `PublicKeyRegistrationPayload`.
-3. Post the registration payload to `POST /2/users/{id}/public_keys` and save the `public_key_version` returned by the API.
-4. Store the private keys. For a server, connected app owner, or bot, call `exportKeys()` and store the bytes in your secret manager. For an on-device client using secure key backup, fetch `juicebox_config` from `GET /2/users/{id}/public_keys`, pass it to `updateConfig`, and call `setup(pin)`.
+3. Post the registration payload to `POST /2/users/{id}/public_keys` and save the `public_key_version` (and `juicebox_config`, if using secure key backup) returned in `data`.
+4. Store the private keys. For a server, connected app owner, or bot, call `exportKeys()` and store the bytes in your secret manager. For an on-device client using secure key backup, pass `juicebox_config` (from the registration response or `GET /2/users/{id}/public_keys`) to `updateConfig`, and call `setup(pin)`.
 5. Call `setIdentity` with the user ID, the registered `public_key_version`, and (for a connected app session) `clientAppId`.
 
 <Tabs>
@@ -426,7 +454,7 @@ Python, Java, and C# also expose async variants (`setup_async`, `unlock_async`, 
 Keep these rules in mind when using secure key backup:
 
 - **PIN strength rules:** `setup` and `changePin` require at least 4 characters and reject a single repeated character or a sequential digit run. `unlock` does not validate PIN strength so older registrations remain recoverable.
-- **Pass byte arrays when possible:** Pass `Uint8Array` in JavaScript, `bytearray` in Python, or `byte[]` in Go, C#, and Java so you can overwrite the PIN buffer immediately after calling `unlock` or `setup`.
+- **Pass byte arrays when possible:** Pass `Uint8Array` in JavaScript, `bytearray` in Python, `byte[]` in Go, C#, and Java, or binary strings in Ruby and PHP so you can overwrite the PIN buffer immediately after calling `unlock` or `setup`.
 - **Never auto-retry a wrong PIN:** A wrong PIN fails with `InvalidPin` and reports `guessesRemaining`. The wrong-guess budget is hardware-enforced. It resets after a correct PIN or when a new PIN is set, but wrong guesses never expire with time. Stop after one failure and prompt the user.
 - **Do not unlock per request:** Secure key backup operations are rate limited by the backup service, separately from X API limits, and fail with `RateLimitExceeded` when the limit is hit. Unlock once and reuse the `Chat` instance in memory.
 
