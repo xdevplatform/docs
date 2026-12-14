@@ -175,6 +175,22 @@ Connected-app mode applies to the **entire `Chat` session**. If the app owner al
     end
     ```
   </Tab>
+  <Tab title="PHP">
+    ```php
+    use XDevPlatform\ChatXdk\Chat;
+    use XDevPlatform\ChatXdk\ImportKeysParams;
+    use XDevPlatform\ChatXdk\SetIdentityParams;
+
+    $appChat = new Chat();
+    $appChat->setResolvePublicKeys($fetchPublicKeys);
+    $appChat->importKeys(new ImportKeysParams($appOwnerKeyBytes, signingKeyVersion: $appOwnerKeyVersion));
+    $appChat->setIdentity(new SetIdentityParams(
+        userId: $appOwnerId,
+        signingKeyVersion: $appOwnerKeyVersion,
+        clientAppId: $clientAppId, // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
+    ));
+    ```
+  </Tab>
 </Tabs>
 
 ---
@@ -196,7 +212,7 @@ In connected-app mode, the SDK never falls back to sending as the app owner.
 ### Sync vs async in connected-app mode
 
 - **JavaScript, TypeScript, and C# (.NET):** Use the `*Async` methods (`prepareConversationKeyChangeAsync`, `recoverSendAsync`, `encryptMessageAsync`, `encryptReplyAsync`, `encryptForwardAsync`, `encryptAddReactionAsync`, `encryptRemoveReactionAsync`, `encryptEditAsync`, `prepareMarkConversationReadAsync`, `prepareMessageDeleteAsync`, `prepareConversationArchiveAsync`, `prepareConversationDeleteAsync`, `prepareMessageTtlChangeAsync`, `prepareMessageTtlRemoveAsync`, `prepareScreenCaptureAsync`, `prepareConversationMuteAsync`, and the `prepareGroup*Async` methods) so the SDK calls `resolvePublicKeys` when required public keys are not loaded yet. Synchronous calls use only already-stored keys (from `addPublicKeys` or prior `decryptEvents` calls) and throw `InvalidInput` if required keys are missing.
-- **Python, Go, Rust, Java, and Ruby:** The regular methods invoke `resolve_public_keys` automatically when set.
+- **Python, Go, Rust, Java, Ruby, and PHP:** The regular methods invoke `resolve_public_keys` automatically when set.
 
 ---
 
@@ -222,7 +238,7 @@ await xApiAsUser.post(
 );
 ```
 
-If a send later fails with `RECIPIENT_KEY_HAS_CHANGED` on a non-self 1:1 in connected-app mode, call `appChat.recoverSendAsync({ conversationId, problem: "recipientKeyChanged" })` to refresh both participants' public keys and prepare a connected-app signed key rotation, then post `recovery.keyChange.requestBody` to `/2/chat/conversations/${recovery.keyChange.restConversationId}/keys` with the connected user's OAuth token before re-encrypting and retrying.
+If a send later fails with `400 https://api.x.com/2/problems/recipient-key-changed` (`RECIPIENT_KEY_HAS_CHANGED`) on a non-self 1:1 in connected-app mode, call `appChat.recoverSendAsync({ conversationId, problem: "recipientKeyChanged" })` to refresh both participants' public keys and prepare a connected-app signed key rotation, then post `recovery.keyChange.requestBody` to `/2/chat/conversations/${recovery.keyChange.restConversationId}/keys` with the connected user's OAuth token before re-encrypting and retrying.
 
 ### 2. Read the user's 1:1 messages in the connected app
 
@@ -270,12 +286,20 @@ const readAction = await appChat.prepareMarkConversationReadAsync({
   conversationId,
   seenUntilSequenceId: lastSequenceId,
 });
+await xApiAsUser.post(
+  `/2/chat/conversations/${readAction.restConversationId}/read`,
+  readAction.requestBody,
+);
 
 const deleteAction = await appChat.prepareMessageDeleteAsync({
   conversationId,
   sequenceIds: [messageSequenceId],
   deleteForAll: true,
 });
+await xApiAsUser.post(
+  `/2/chat/conversations/${deleteAction.restConversationId}/messages/delete`,
+  deleteAction.requestBody,
+);
 ```
 
 ### 4. Recipients verify with no extra code

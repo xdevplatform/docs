@@ -30,10 +30,10 @@ Crypto is still: **Chat XDK** for keys and payloads; **X API** to create the gro
 1. Mint the group id with `POST /2/chat/conversations/group/initialize`: the response's `data.conversation_id` is the g-prefixed id you use everywhere below.
 2. Load each member's identity public key and `public_key_version` (`GET` public-key routes under **Encryption keys**; [`GET /2/users/public_keys`](/x-api/users/get-public-keys-for-multiple-users) fetches several users in one request). Verify each record with `verify_key_binding` before using it (see the warning in [Getting Started](/xchat/getting-started#4-set-up-conversation-keys)).
 3. Run **`prepare_group_create`** once, with **all** members (including yourself), the g-prefixed id, and the member/admin id lists. One call generates the conversation key, wraps it for every member, and signs the create with the session identity from `set_identity`. It returns **two** action signatures (the conversation-key change and the group create).
-4. `POST /2/chat/conversations/group` with the group members/admins, `conversation_key_version`, `conversation_participant_keys` (SDK **`encrypted_key`** → API **`encrypted_conversation_key`**), and **both** `action_signatures`. Validation failures come back as stable, human-readable messages, for example `"Too many members: adding these members would exceed the allowed group size."` or `"Cannot add all members: one or more of the requested members cannot be added to this conversation."`.
+4. `POST /2/chat/conversations/group` with `prepared.request_body` (containing the group members/admins, `conversation_key_version`, `conversation_participant_keys`, optional `group_name` and `ttl_msec`, and **both** `action_signatures`). Validation failures come back as stable, human-readable messages, for example `"Too many members: adding these members would exceed the allowed group size."` or `"Cannot add all members: one or more of the requested members cannot be added to this conversation."`.
 5. Keep the **raw** conversation key and **version** for encrypt/decrypt.
 
-`prepare_group_create` encrypts and signs any `title` you pass in and returns the full ready-to-post `request_body` (including `encrypted_title`, `conversation_key_version`, `conversation_participant_keys`, and both `action_signatures`). Post `request_body` verbatim to `POST /2/chat/conversations/group` so the server sees the exact signed bytes.
+`prepare_group_create` encrypts and signs any `title` you pass in and returns the full ready-to-post `request_body` (carrying `group_name` when `title` is set, `conversation_key_version`, `conversation_participant_keys`, and both `action_signatures`). Post `request_body` verbatim to `POST /2/chat/conversations/group` so the server sees the exact signed bytes.
 
 <Tabs>
   <Tab title="Python">
@@ -107,7 +107,37 @@ Crypto is still: **Chat XDK** for keys and payloads; **X API** to create the gro
         new GroupCreateParams(memberPublicKeys, groupId, memberIds, adminIds);
     params.title = "Project team";
     PreparedConversationChange prepared = chat.prepareGroupCreate(params);
-    // prepared.actionSignatures has two entries; send both
+    // prepared.actionSignatures has two entries; post prepared.requestBody verbatim
+    ```
+  </Tab>
+  <Tab title="Ruby">
+    ```ruby
+    # chat has keys loaded and set_identity called (see Getting Started)
+    prepared = chat.prepare_group_create(
+      ChatXdk::GroupCreateParams.new(
+        public_keys: member_public_keys,
+        conversation_id: group_id,
+        member_ids: member_ids,
+        admin_ids: admin_ids,
+        title: "Project team"
+      )
+    )
+    # prepared.action_signatures has two entries; post prepared.request_body verbatim
+    ```
+  </Tab>
+  <Tab title="PHP">
+    ```php
+    use XDevPlatform\ChatXdk\GroupCreateParams;
+
+    // $chat has keys loaded and setIdentity called (see Getting Started)
+    $prepared = $chat->prepareGroupCreate(new GroupCreateParams(
+        conversationId: $groupId,
+        memberIds: $memberIds,
+        adminIds: $adminIds,
+        publicKeys: $memberPublicKeys,
+        title: 'Project team',
+    ));
+    // $prepared->actionSignatures has two entries; post $prepared->requestBody verbatim
     ```
   </Tab>
 </Tabs>
@@ -156,6 +186,16 @@ Conversation fields such as `group_name` and `group_description` may arrive **en
   <Tab title="Java">
     ```java
     String groupName = chat.decrypt(conversationGroupNameB64, rawConvKey);
+    ```
+  </Tab>
+  <Tab title="Ruby">
+    ```ruby
+    group_name = chat.decrypt(conversation_group_name_b64, raw_conv_key)
+    ```
+  </Tab>
+  <Tab title="PHP">
+    ```php
+    $groupName = $chat->decrypt($conversationGroupNameB64, $rawConvKey);
     ```
   </Tab>
 </Tabs>

@@ -26,8 +26,8 @@ If `POST /2/chat/conversations/{id}/messages` fails because the conversation key
 
 | `SendProblem` | What `recoverSend` does | Returned `action` | Next step |
 |:--------------|:------------------------|:------------------|:----------|
-| `conversationKeyOutOfDate` (`"conversation_key_out_of_date"` in Python and native bindings) | Fetches or verifies supplied `conversationKeys`, requires a strictly newer v6+ key (rejecting stale or downgrade replays), and updates the cache. Works in both connected-app and direct-account sessions. | `reencrypt` (`"reencrypt"`) | Re-encrypt the message and retry `POST .../messages`. |
-| `recipientKeyChanged` (`"recipient_key_changed"` in Python and native bindings) | Clears public-key lookup cooldowns, refreshes participant public keys (including updated `connected_apps` even when `public_key_version` did not change), and prepares and caches a rotated conversation key change. Works in direct-account sessions and in connected-app mode for non-self 1:1 conversations (**v0.8.1+**) and groups when `memberIds` is provided (**v0.8.2+**; note X API limits for connected-app group key rotations). Rejects self-DMs, groups without `memberIds`, and bare recipient IDs with `InvalidInput`. | `rotateKey` (`"rotate_key"`) | **First evict the participants from any caller-side public-key TTL cache** (for example `sharedPublicKeys.invalidate([peerId, userId])`), then post `recovery.keyChange.requestBody` to `POST /2/chat/conversations/{restConversationId}/keys` (with the connected user's OAuth token in connected-app mode), re-encrypt, and retry once (cap recovery to one retry per attempt). |
+| `conversationKeyOutOfDate` (`"conversation_key_out_of_date"` in Python and native bindings) — on HTTP `400 https://api.x.com/2/problems/conversation-key-out-of-date` | Fetches or verifies supplied `conversationKeys`, requires a strictly newer v6+ key (rejecting stale or downgrade replays), and updates the cache. Works in both connected-app and direct-account sessions. | `reencrypt` (`"reencrypt"`) | Re-encrypt the message and retry `POST .../messages`. |
+| `recipientKeyChanged` (`"recipient_key_changed"` in Python and native bindings) — on HTTP `400 https://api.x.com/2/problems/recipient-key-changed` | Clears public-key lookup cooldowns, refreshes participant public keys (including updated `connected_apps` even when `public_key_version` did not change), and prepares and caches a rotated conversation key change. Works in direct-account sessions and in connected-app mode for non-self 1:1 conversations (**v0.8.1+**) and groups when `memberIds` is provided (**v0.8.2+**; note X API limits for connected-app group key rotations). Rejects self-DMs, groups without `memberIds`, and bare recipient IDs with `InvalidInput`. | `rotateKey` (`"rotate_key"`) | **First evict the participants from any caller-side public-key TTL cache** (for example `sharedPublicKeys.invalidate([peerId, userId])`), then post `recovery.keyChange.requestBody` to `POST /2/chat/conversations/{restConversationId}/keys` (with the connected user's OAuth token in connected-app mode), re-encrypt, and retry once (cap recovery to one retry per attempt). |
 
 <Tabs>
   <Tab title="TypeScript">
@@ -121,6 +121,94 @@ If `POST /2/chat/conversations/{id}/messages` fails because the conversation key
         )
     ```
   </Tab>
+  <Tab title="Go">
+    ```go
+    recovery, err := appChat.RecoverSend(chatxdk.RecoverSendParams{
+        ConversationID: peerID + ":" + connectedUserID,
+        Problem:        chatxdk.SendProblemConversationKeyOutOfDate,
+    })
+    if err == nil && recovery.Action == chatxdk.SendRecoveryActionReencrypt {
+        retried, _ := appChat.EncryptMessage(chatxdk.EncryptMessageParams{
+            ConversationID: peerID + ":" + connectedUserID,
+            Text:           "Hello!",
+        })
+        // POST retried.RequestBody to /2/chat/conversations/{retried.RestConversationID}/messages
+        _ = retried
+    }
+    ```
+  </Tab>
+  <Tab title="Rust">
+    ```rust
+    use chat_xdk_core::{EncryptMessageParams, RecoverSendParams, SendProblem, SendRecoveryAction};
+
+    let conversation_id = format!("{peer_id}:{connected_user_id}");
+    let recovery = app_chat.recover_send(&RecoverSendParams::new(
+        &conversation_id,
+        SendProblem::ConversationKeyOutOfDate,
+    ))?;
+    if recovery.action == SendRecoveryAction::Reencrypt {
+        let retried = app_chat.encrypt_message(&EncryptMessageParams::new(&conversation_id, "Hello!"))?;
+        // POST retried.request_body to /2/chat/conversations/{retried.rest_conversation_id}/messages
+    }
+    ```
+  </Tab>
+  <Tab title="C#">
+    ```csharp
+    var conversationId = $"{peerId}:{connectedUserId}";
+    var recovery = await appChat.RecoverSendAsync(
+        new RecoverSendParams(conversationId, SendProblem.ConversationKeyOutOfDate));
+    if (recovery.Action == SendRecoveryAction.Reencrypt)
+    {
+        var retried = await appChat.EncryptMessageAsync(new EncryptMessageParams(conversationId, "Hello!"));
+        // POST retried.RequestBody.GetRawText() to /2/chat/conversations/{retried.RestConversationId}/messages
+    }
+    ```
+  </Tab>
+  <Tab title="Java">
+    ```java
+    String conversationId = peerId + ":" + connectedUserId;
+    SendRecovery recovery = appChat.recoverSend(
+        new RecoverSendParams(conversationId, SendProblem.CONVERSATION_KEY_OUT_OF_DATE));
+    if (recovery.action == SendRecoveryAction.REENCRYPT) {
+        SendPayload retried = appChat.encryptMessage(new EncryptMessageParams(conversationId, "Hello!"));
+        // POST retried.requestBody to /2/chat/conversations/{retried.restConversationId}/messages
+    }
+    ```
+  </Tab>
+  <Tab title="Ruby">
+    ```ruby
+    conversation_id = "#{peer_id}:#{connected_user_id}"
+    recovery = app_chat.recover_send(
+      ChatXdk::RecoverSendParams.new(
+        conversation_id: conversation_id,
+        problem: ChatXdk::SendProblem::CONVERSATION_KEY_OUT_OF_DATE
+      )
+    )
+    if recovery.action == ChatXdk::SendRecoveryAction::REENCRYPT
+      retried = app_chat.encrypt_message(
+        ChatXdk::EncryptMessageParams.new(conversation_id: conversation_id, text: "Hello!")
+      )
+      # POST retried.request_body to /2/chat/conversations/#{retried.rest_conversation_id}/messages
+    end
+    ```
+  </Tab>
+  <Tab title="PHP">
+    ```php
+    use XDevPlatform\ChatXdk\EncryptMessageParams;
+    use XDevPlatform\ChatXdk\RecoverSendParams;
+    use XDevPlatform\ChatXdk\SendProblem;
+    use XDevPlatform\ChatXdk\SendRecoveryAction;
+
+    $conversationId = "{$peerId}:{$connectedUserId}";
+    $recovery = $appChat->recoverSend(
+        new RecoverSendParams($conversationId, SendProblem::ConversationKeyOutOfDate),
+    );
+    if ($recovery->action === SendRecoveryAction::Reencrypt) {
+        $retried = $appChat->encryptMessage(new EncryptMessageParams($conversationId, 'Hello!'));
+        // POST $retried->requestBody to /2/chat/conversations/{$retried->restConversationId}/messages
+    }
+    ```
+  </Tab>
 </Tabs>
 
 ---
@@ -134,7 +222,7 @@ Connected-app sessions (`clientAppId` on `setIdentity`) support starting and rot
 </Note>
 
 - **New 1:1 conversation:** Pass `conversationId` as a 1:1 pair (`userA:userB` or `userA-userB`) to use stored keys or `resolvePublicKeys`, or pass `publicKeys` for both participants (omitting `conversationId` lets the SDK derive the canonical `min:max` ID). Direct-account sessions also accept a recipient's bare user ID; connected-app sessions require both participant IDs (via a 1:1 `conversationId`, `memberIds`, or `publicKeys`).
-- **Key rotation (1:1 or group):** Pass the existing `conversationId`. For a group rotation (direct-account sessions only) without explicit `publicKeys`, also pass `memberIds` (including yourself).
+- **Key rotation (1:1 or group):** Pass the existing `conversationId`. For a group rotation without explicit `publicKeys`, also pass `memberIds` (including yourself; use a direct-account session without `clientAppId` for group rotations on the X API until connected-app group key rotation is enabled).
 
 For non-self 1:1 conversations, the SDK automatically encrypts the conversation key for every valid connected app listed on either participant's public-key record and puts those entries in `connectedAppConversationKeys` and `requestBody`. Group rotations and self-DMs never include connected apps.
 
@@ -210,6 +298,48 @@ The examples below start or rotate a non-self 1:1 conversation on a connected-ap
         eprintln!("skipped invalid connected apps: {:?}", prep.skipped_connected_apps);
     }
     // POST prep.request_body to /2/chat/conversations/{prep.rest_conversation_id}/keys with the user's OAuth token
+    ```
+  </Tab>
+  <Tab title="C#">
+    ```csharp
+    var prep = await appChat.PrepareConversationKeyChangeAsync(
+        new ConversationKeyChangeParams { ConversationId = $"{peerId}:{connectedUserId}" });
+    if (prep.SkippedConnectedApps.Count > 0)
+        Console.Error.WriteLine($"Skipped invalid connected apps: {prep.SkippedConnectedApps.Count}");
+    // POST prep.RequestBody.GetRawText() to /2/chat/conversations/{prep.RestConversationId}/keys
+    ```
+  </Tab>
+  <Tab title="Java">
+    ```java
+    ConversationKeyChangeParams params = new ConversationKeyChangeParams();
+    params.conversationId = peerId + ":" + connectedUserId;
+    PreparedConversationChange prep = appChat.prepareConversationKeyChange(params);
+    if (!prep.skippedConnectedApps.isEmpty()) {
+        System.err.println("Skipped invalid connected apps: " + prep.skippedConnectedApps.size());
+    }
+    // POST prep.requestBody to /2/chat/conversations/{prep.restConversationId}/keys
+    ```
+  </Tab>
+  <Tab title="Ruby">
+    ```ruby
+    prep = app_chat.prepare_conversation_key_change(
+      ChatXdk::ConversationKeyChangeParams.new(conversation_id: "#{peer_id}:#{connected_user_id}")
+    )
+    warn "Skipped invalid connected apps: #{prep.skipped_connected_apps}" unless prep.skipped_connected_apps.empty?
+    # POST prep.request_body to /2/chat/conversations/#{prep.rest_conversation_id}/keys
+    ```
+  </Tab>
+  <Tab title="PHP">
+    ```php
+    use XDevPlatform\ChatXdk\ConversationKeyChangeParams;
+
+    $prep = $appChat->prepareConversationKeyChange(
+        new ConversationKeyChangeParams(conversationId: "{$peerId}:{$connectedUserId}"),
+    );
+    if ($prep->skippedConnectedApps !== []) {
+        error_log('Skipped invalid connected apps: ' . count($prep->skippedConnectedApps));
+    }
+    // POST $prep->requestBody to /2/chat/conversations/{$prep->restConversationId}/keys
     ```
   </Tab>
 </Tabs>
