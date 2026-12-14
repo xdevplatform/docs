@@ -47,7 +47,7 @@ Plain-text message requests also arrive on `chat.received`, `chat.sent`, and Acc
 
 Request bodies and required scopes are defined in the OpenAPI operation for each route. Creating an X Activity API (XAA) subscription requires **user-context authorization** (OAuth 2.0 user context with `dm.read` for chat events, or an OAuth 1.0a user token from an app with the **"Read, Write and Direct Messages"** permission) for the user whose activity you monitor.
 
-**Webhooks:** if you terminate events on your HTTPS endpoint, register a webhook with `POST /2/webhooks`, pass CRC challenges, then create your activity subscriptions with `POST /2/activity/subscriptions`, referencing your `webhook_id` (see Webhooks and Activity operations in OpenAPI). Use `POST /2/webhooks/replay` to replay missed webhook deliveries. Note that `payload.conversation_id` arrives in canonical colon form (`min:max` for 1:1s) — replace `:` with `-` before placing it in URL paths.
+**Webhooks:** if you terminate events on your HTTPS endpoint, register a webhook with `POST /2/webhooks`, pass CRC challenges, then create your activity subscriptions with `POST /2/activity/subscriptions`, referencing your `webhook_id` (see Webhooks and Activity operations in OpenAPI). Use `POST /2/webhooks/replay` to replay missed webhook deliveries. For 1:1 conversations, `payload.conversation_id` arrives in REST hyphen form (`min-max`) ready for URL paths (group IDs arrive as `g…`).
 
 <Tabs>
   <Tab title="Python">
@@ -319,10 +319,11 @@ Instead, use **XAA (`chat.received` / `chat.sent`)** as your primary real-time p
     "event_type": "chat.received",
     "payload": {
       "conversation_token": "CONVERSATION_TOKEN",
-      "id": "e4f4d3fc-8bbf-4928-92eb-e5058d6bb6f6",
+      "id": "2080400825227100160",
+      "created_at": "2026-07-23T21:13:03.370Z",
       "created_at_msec": "1784841183370",
       "sender_id": "1843439638876491776",
-      "conversation_id": "1215441834412953600:1843439638876491776",
+      "conversation_id": "1215441834412953600-1843439638876491776",
       "conversation_key_version": "1782945126642",
       "encoded_event": "BASE64_ENCODED_MESSAGE_EVENT",
       "conversation_key_change_event": "BASE64_ENCODED_KEY_CHANGE_EVENT",
@@ -337,7 +338,11 @@ Instead, use **XAA (`chat.received` / `chat.sent`)** as your primary real-time p
 }
 ```
 
-`payload.conversation_id` uses the canonical colon form: `lower:higher` user IDs for a 1:1 conversation, or the `g…` ID for a group. Replace `:` with `-` before using a 1:1 ID in a URL path. In these `chat.*` payloads, `payload.id` is the message's UUID (its `message_id`). In [`GET /2/chat/conversations/{id}/events`](/x-api/chat/get-chat-conversation-events) responses, `id` is instead the event's sequence ID. See [Event payloads](/x-api/activity/event-payloads#chat-events-xchat) for `chat.sent` and the other event types.
+`payload.id` is the event's globally unique Snowflake sequence ID (matching [`GET /2/chat/conversations/{id}/events`](/x-api/chat/get-chat-conversation-events)), `payload.created_at` is the UTC ISO-8601 timestamp (included alongside `created_at_msec`), and `payload.conversation_id` uses the REST hyphen form (`lower-higher` for a 1:1 conversation, or `g…` for a group) so it can be placed directly in REST URL paths. See [Event payloads](/x-api/activity/event-payloads#chat-events-xchat) for `chat.sent` and the other event types.
+
+<Note>
+**Migration note for existing X Activity `chat.*` consumers:** Earlier deliveries emitted the client-generated `message_id` UUID in `payload.id` and canonical colon form (`lower:higher`) in 1:1 `payload.conversation_id`. Existing code calling `.replace(":", "-")` remains safe, and the signed client `message_id` UUID and canonical `A:B` conversation ID are still inside the decrypted `encoded_event` (use canonical `A:B` when calling media upload JSON endpoints).
+</Note>
 
 ---
 
