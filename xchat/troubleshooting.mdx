@@ -16,7 +16,7 @@ For webhooks, OAuth, HTTP status codes, and rate limits, use the general [X API]
 ### Unlock fails (invalid passcode)
 
 - Confirm the passcode matches the one used with `setup`
-- **Never auto-retry a failed `unlock()` call.** Secure key backup enforces a small, hardware-enforced, **non-renewable** wrong-guess budget (`juicebox_config.max_guess_count`). Exhausting it locks recovery and forces a reset, making messages encrypted under the previous keys unreadable. Fail closed after one wrong PIN and prompt the account owner.
+- **Never auto-retry a failed `unlock()` call.** Secure key backup enforces a small, hardware-enforced wrong-guess budget (`juicebox_config.max_guess_count`). The count resets after a correct passcode or when a new passcode is set, but wrong guesses never expire with time. Exhausting it locks recovery and forces a reset, making messages encrypted under the previous keys unreadable. Fail closed after one wrong PIN and prompt the account owner.
 
 <Tabs>
   <Tab title="Python">
@@ -43,84 +43,167 @@ For webhooks, OAuth, HTTP status codes, and rate limits, use the general [X API]
   </Tab>
   <Tab title="Go">
     ```go
-    if err := chat.Unlock(passcode, juiceboxConfigJSON); err != nil {
+    if err := chat.Unlock(passcodeBytes); err != nil {
         log.Println(err)
     }
     ```
   </Tab>
   <Tab title="C#">
     ```csharp
-    try { chat.Unlock(passcode, juiceboxConfigJson); }
+    try { chat.Unlock(passcodeBytes); }
     catch (Exception e) { Console.WriteLine(e.Message); }
     ```
   </Tab>
   <Tab title="Java">
     ```java
-    try { chat.unlock(passcode, juiceboxConfigJson); }
+    try { chat.unlock(passcodeBytes); }
     catch (Exception e) { System.out.println(e.getMessage()); }
+    ```
+  </Tab>
+  <Tab title="Ruby">
+    ```ruby
+    begin
+      chat.unlock(passcode)
+    rescue ChatXdk::InvalidPinError => e
+      warn "Wrong PIN. Guesses remaining: #{e.guesses_remaining}"
+    end
+    ```
+  </Tab>
+  <Tab title="PHP">
+    ```php
+    try {
+        $chat->unlock($passcode);
+    } catch (\XDevPlatform\ChatXdk\InvalidPinException $e) {
+        error_log("Wrong PIN. Guesses remaining: " . ($e->guessesRemaining ?? 'unknown'));
+    }
     ```
   </Tab>
 </Tabs>
 
 ### Unlock fails with `RateLimitExceeded`
 
-Secure key backup (`unlock`, `setup`, `change_pin`, `delete`) sends multiple recovery requests directly to the backup realms from your caller's egress IP. Those realms enforce an **IP-based rate limit** at the edge (around 30 `unlock()` calls per minute per egress IP) that is independent of `api.x.com` rate limits — X API rate-limit elevations do not raise it.
+Secure key backup operations (`unlock`, `setup`, and PIN changes) are rate limited by the backup service, separately from `api.x.com` rate limits — raising your X API limits does not raise it. When the limit is hit, the call fails with a rate-limit error (`RateLimitExceeded`, under the SDK's `Juicebox` error kind).
 
-- **Never call `unlock(passcode)` per message or per request** from server infrastructure or shared NAT IPs.
-- **Unlock once and reuse the `Chat` instance in memory** for the lifetime of the worker/session, or (on native bindings: Python, Go, Rust, C#, Java) unlock once, store the `export_keys()` blob in a secret manager or HSM, and load it with `import_keys()` on startup.
+- **Never call `unlock(passcode)` per message or per request.** Unlock once per account and reuse the session.
+- **Apps acting for a user** should use [connected apps](/xchat/chat-xdk/connected-apps) instead of unlocking user PINs on a server.
+- **For accounts you own directly**, unlock once and reuse the `Chat` instance in memory, or store your `export_keys()` blob in a secret manager or HSM and load it with `import_keys()` on startup.
 
 ### Key registration fails or breaks the official X app
 
 - **Never run first-time key registration (`generate_keypairs` + `POST /2/users/{id}/public_keys`) on an account that already uses X Chat in the official X app.** Registering a new server keypair replaces the account's cryptographic identity and breaks X Chat on the official X app. Load the account's existing keys via `unlock` or `import_keys` instead.
-- Public-key registration is also rate-limited to **1 registration per hour per account** in the backend (and 5 per 24 hours at the API gateway).
+- Public-key registration (`POST /2/users/{id}/public_keys`) is rate limited per X account, plus a platform-wide limit, and returns `429` when either limit is hit. Register keys once per account, never per session or per request. On a `429`, stop and try again later; don't retry in a loop.
 
 ### Encrypt or decrypt fails because keys or identity are not set
 
-Load private keys first, then set the **session identity**: your user id plus the `public_key_version` from your record on X. The `encrypt_*` and `prepare_*` methods sign with it; calling them with no session identity (and no explicit per-call override) is an error.
+Load private keys first, then call `setIdentity` with the account's user ID and registered `public_key_version` (plus `clientAppId` for connected-app sessions, or omit `clientAppId` for direct-account sessions). Calling an encrypt or prepare method without a session identity fails with `InvalidState`.
 
 <Tabs>
-  <Tab title="Python">
-    ```python
-    chat.unlock(passcode)  # or: chat.import_keys(blob)
-    chat.set_identity(my_user_id, signing_key_version)
-    ```
-  </Tab>
   <Tab title="TypeScript">
     ```typescript
-    await chat.unlock(passcode);
-    chat.setIdentity(myUserId, signingKeyVersion);
+    appChat.importKeys({ keys: appOwnerKeyBytes, signingKeyVersion: appOwnerKeyVersion });
+    appChat.setIdentity({
+      userId: appOwnerId,
+      signingKeyVersion: appOwnerKeyVersion,
+      clientAppId, // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
+    });
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    app_chat.import_keys(
+        ImportKeysParams(app_owner_key_bytes, signing_key_version=app_owner_key_version)
+    )
+    app_chat.set_identity(
+        SetIdentityParams(
+            app_owner_id,
+            app_owner_key_version,
+            client_app_id=client_app_id,  # The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
+        )
+    )
     ```
   </Tab>
   <Tab title="Rust">
     ```rust
-    chat.import_keys(&blob)?;
-    chat.set_identity(&my_user_id, &signing_key_version);
+    app_chat.import_keys(
+        &ImportKeysParams::new(app_owner_key_bytes)
+            .with_signing_key_version(app_owner_key_version),
+    )?;
+    app_chat.set_identity(
+        &SetIdentityParams::new(app_owner_id, app_owner_key_version)
+            .with_client_app_id(client_app_id), // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
+    )?;
     ```
   </Tab>
   <Tab title="Go">
     ```go
-    blob, _ := chatxdk.Base64ToBytes(privateKeysB64)
-    _ = chat.ImportKeys(blob)
-    _ = chat.SetIdentity(myUserID, signingKeyVersion)
+    blob, _ := chatxdk.Base64ToBytes(appOwnerPrivateKeysB64)
+    _ = appChat.ImportKeys(chatxdk.ImportKeysParams{
+        Keys:              blob,
+        SigningKeyVersion: appOwnerKeyVersion,
+    })
+    _ = appChat.SetIdentity(chatxdk.SetIdentityParams{
+        UserID:            appOwnerID,
+        SigningKeyVersion: appOwnerKeyVersion,
+        ClientAppID:       clientAppID, // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
+    })
     ```
   </Tab>
   <Tab title="C#">
     ```csharp
-    chat.ImportKeys(blobBytes);
-    chat.SetIdentity(myUserId, signingKeyVersion);
+    appChat.ImportKeys(new ImportKeysParams(appOwnerKeyBytes)
+    {
+        SigningKeyVersion = appOwnerKeyVersion,
+    });
+    appChat.SetIdentity(new SetIdentityParams(appOwnerId, appOwnerKeyVersion)
+    {
+        ClientAppId = clientAppId, // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
+    });
     ```
   </Tab>
   <Tab title="Java">
     ```java
-    chat.importKeys(blobBytes);
-    chat.setIdentity(myUserId, signingKeyVersion);
+    appChat.importKeys(new ImportKeysParams(appOwnerKeyBytes, appOwnerKeyVersion));
+    SetIdentityParams identity = new SetIdentityParams(appOwnerId, appOwnerKeyVersion);
+    identity.clientAppId = clientAppId; // The connected app's client ID. Turns on connected-app mode for this session and infers the connected user as sender, so the user never shares their keys or PIN.
+    appChat.setIdentity(identity);
+    ```
+  </Tab>
+  <Tab title="Ruby">
+    ```ruby
+    app_chat.import_keys(
+      ChatXdk::ImportKeysParams.new(keys: app_owner_key_bytes, signing_key_version: app_owner_key_version)
+    )
+    app_chat.set_identity(
+      ChatXdk::SetIdentityParams.new(
+        user_id: app_owner_id,
+        signing_key_version: app_owner_key_version,
+        client_app_id: client_app_id
+      )
+    )
+    ```
+  </Tab>
+  <Tab title="PHP">
+    ```php
+    $appChat->importKeys(new ImportKeysParams($appOwnerKeyBytes, signingKeyVersion: $appOwnerKeyVersion));
+    $appChat->setIdentity(new SetIdentityParams($appOwnerId, $appOwnerKeyVersion, clientAppId: $clientAppId));
     ```
   </Tab>
 </Tabs>
 
+### Connected-app mode errors
+
+When `clientAppId` is set on `setIdentity`, connected-app mode applies to the whole `Chat` session and supports non-self 1:1 conversations and (**v0.8.2+**) group sends and actions:
+
+- **Missing participant public keys:** Preload participants with `addPublicKeys`, or call an `*Async` method (`prepareConversationKeyChangeAsync`, `recoverSendAsync`, `encryptMessageAsync`, `prepareMarkConversationReadAsync`, `prepareMessageDeleteAsync`, `prepareConversationDeleteAsync`, `prepareConversationArchiveAsync`, `prepareConversationMuteAsync`, `prepareMessageTtlChangeAsync`, `prepareMessageTtlRemoveAsync`, `prepareScreenCaptureAsync`, `prepareGroup*Async`) with `resolvePublicKeys` configured.
+- **Neither participant authorizes the app:** Confirm the user authorized your app with DM scopes and re-fetch `GET /2/users/{id}/public_keys`.
+- **Both participants authorize the app (or acting in a group):** Pass an explicit `senderId` for the user you are acting on behalf of (required on all connected-app group sends and actions; never equal to the app owner).
+- **Unsupported action error:** Self-DMs, bare recipient user IDs without `senderId`, and group sends/actions missing `senderId` throw `InvalidInput` in connected-app mode. Create a separate `Chat` instance without `clientAppId` for direct actions as the app owner or for self-DMs.
+
+See [Connected apps](/xchat/chat-xdk/connected-apps) and [Chat XDK errors](/xchat/chat-xdk/errors#connected-app-mode-errors) for the complete list.
+
 ### Your local public key never matches the account's registered keys
 
-Clients often need to answer *"is the key on this device one of the keys registered to this account?"*, after a restore or import, to adopt the right `public_key_version`, or to decide whether onboarding already happened. Comparing the Chat XDK's `get_public_keys` output against the API's `public_key` field **as strings always fails**, even for the same key, because the two use different encodings:
+Call `matchesRegisteredKey(publicKeyB64)` (`matches_registered_key` in Python and Rust, `MatchesRegisteredKey` in Go and C#, `matches_registered_key?` in Ruby, and `matchesRegisteredKey` in JavaScript, Java, and PHP) on the Chat XDK to check whether the loaded identity key matches a `public_key` value from `GET /2/users/{id}/public_keys`. Comparing the Chat XDK's `get_public_keys` output against the API's `public_key` field **as strings always fails**, even for the same key, because the two use different encodings:
 
 - The **API** stores and returns the key exactly as registration uploaded it: the DER (SPKI) encoding, which is the raw key behind a fixed algorithm-identifier prefix
 - The **Chat XDK**'s `get_public_keys` returns the raw key alone, without that prefix
@@ -210,7 +293,7 @@ They may not have finished onboarding. After they register, load `public_key`, `
 
 Verification is **fail-closed by default** (`reject_unverified = true`): the SDK already rejects unverified signed events, so a failure here means the verification inputs are wrong, not that you need to turn checking on. Common causes:
 
-- Missing or incomplete signing-key entry for the **sender** (all fields required by the Chat XDK; see the [Chat XDK](/xchat/xchat-xdk) reference)
+- Missing or incomplete signing-key entry for the **sender** (see [Public keys](/xchat/chat-xdk/public-keys) and [Chat XDK errors](/xchat/chat-xdk/errors))
 - No signing keys passed on the call and none stored via `set_signing_keys`
 - The sender rotated versions: re-fetch their public keys
 - A key version below the accepted floor never verifies
@@ -249,6 +332,16 @@ The `set_reject_unverified` setter exists to opt **out** of this default (`false
     chat.setRejectUnverified(true);
     ```
   </Tab>
+  <Tab title="Ruby">
+    ```ruby
+    chat.set_reject_unverified(true)
+    ```
+  </Tab>
+  <Tab title="PHP">
+    ```php
+    $chat->setRejectUnverified(true);
+    ```
+  </Tab>
 </Tabs>
 
 ### A reply carries `reply_preview_validation: "Invalid"`
@@ -268,7 +361,7 @@ These mistakes are specific to X Chat encryption (not general HTTP errors):
 | Issue | Fix |
 |:------|:----|
 | Wrong key bytes | Pass the **raw** conversation key bytes into the Chat XDK, not the encrypted key string from the API |
-| Wrong JSON field names | Map `encrypted_content` → `encoded_message_create_event` and `encoded_event_signature` → `encoded_message_event_signature` |
+| Wrong JSON field names | Prefer posting `payload.requestBody` verbatim to `/2/chat/conversations/${payload.restConversationId}/messages` (see [Posting results to the API](/xchat/chat-xdk/posting-to-the-api)). If mapping manually, send `message_id`, `encoded_message_create_event`, `encoded_message_event_signature`, and `xdk_version`. |
 | Wrong message id | Send the `message_id` from the returned payload: the SDK generates it and embeds it in the signed event, so any other value fails. On retries, reuse the same encrypted payload so the id is never minted twice |
 | Version mismatch | Align `conversation_key_version` with the key you use; align the signing key version passed to `set_identity` with your public-key record |
 | Path id form | URL paths still need the hyphenated conversation id (`:` → `-`), but for signing the SDK accepts any form: `A:B`, `A-B` (either order), or the bare recipient user id; all canonicalize to the same signed bytes |
@@ -281,8 +374,10 @@ Every state-changing chat call (adding or rotating conversation keys, creating a
 
 | HTTP / Error | Cause | Fix |
 |:-------------|:------|:----|
+| `400` `https://api.x.com/2/problems/conversation-key-out-of-date` (`POST /2/chat/conversations/{id}/messages`) | The conversation key rotated since you encrypted. Always send with the latest conversation key. | Call `recoverSend` (`conversationKeyOutOfDate`, which returns `reencrypt`), re-encrypt, and retry once. |
+| `400` `https://api.x.com/2/problems/recipient-key-changed` (`POST /2/chat/conversations/{id}/messages`) | A participant rotated keys, or a connected app was added or removed on either side of a 1:1. | Evict participants from any caller-side public-key TTL cache, call `recoverSend` (`recipientKeyChanged`, which refreshes public keys and returns `rotateKey`), post the rotated key change to `POST /2/chat/conversations/{id}/keys`, then re-encrypt and retry once. |
 | `400` `INVALID_IDENTITY_KEY_PAIR` (`POST /2/chat/conversations/{id}/keys`) | One or more participant keys used an outdated `public_key_version`. | Re-fetch `GET /2/users/{id}/public_keys` (or `GET /2/users/public_keys`), rebuild with `prepare_conversation_key_change`, and retry once. Do not cache public key versions indefinitely. |
-| `403` `UNAUTHORIZED_REQUESTING_USER` (`POST /2/chat/conversations/{id}/keys`) or `403` `recipient-not-messageable` (`POST /2/chat/conversations/{id}/messages`) | Permanent refusal: the recipient has not set up X Chat keys, does not follow you / has not accepted a message request, or their settings block DMs. | Check `GET /2/users/{id}/public_keys` before initializing keys and treat `403` as permanent — do not retry in a loop. |
+| `403` `UNAUTHORIZED_REQUESTING_USER` (`POST /2/chat/conversations/{id}/keys`) or `403` `recipient-not-messageable` (`POST /2/chat/conversations/{id}/messages`) | Refusal: the recipient has not set up X Chat keys, does not follow you / has not accepted a message request, or their settings block DMs. | Check `GET /2/users/{id}/public_keys` before initializing keys. If the recipient doesn't follow you and hasn't accepted your messages, skip key setup and send a [message request](/xchat/migrate-from-legacy-dms/faq#can-i-start-a-chat-with-someone-who-doesnt-follow-me) instead. Treat `recipient-not-messageable` as permanent — do not retry in a loop. |
 | `403` `oauth1-permissions` | An OAuth 1.0a user token from an app without the **"Read, Write and Direct Messages"** permission. Every X Chat route, including media, and `chat.*` / `dm.*` activity subscriptions require it. | Set the app permission to **"Read, Write and Direct Messages"** and have users re-authorize (tokens keep the permission they were issued with), or move to OAuth 2.0. |
 | `400` `xchat-setup-required` / `recipient-xchat-setup-required` | The sender or recipient has not registered X Chat public keys yet. | Ensure the sending account completed key setup, and verify recipients have public keys before sending. |
 | `400` `ContentsTooLarge` / validation error on send | Encrypted message payloads are capped at **20 KB** (~11,000 UTF-8 plaintext bytes). | Truncate or split long messages before calling `encrypt_message`. |
@@ -296,21 +391,20 @@ If your app is on X's **enterprise legacy-DM allowlist** and still holds a live 
 - New 1:1 conversations for that account stay **unencrypted**.
 - `POST /2/chat/conversations/{id}/keys` can fail with a **misleading `403`** (*"This user can't receive encrypted chats from you yet: they need to follow you, and both accounts need X Chat keys"*), even when the follow relationship is not the issue.
 
-Do **not** loop on this `403` and do **not** re-register keys. Finish migrating to the X Chat API, then ask your X account representative to remove your app from the enterprise legacy-DM allowlist.
+Do **not** loop on this `403` and do **not** re-register keys. Finish migrating to the X Chat API before **January 1, 2027**, when the legacy-DM allowlist is removed for everyone and all conversations convert to encrypted — you do not need to ask your X account representative to remove your app.
 
 ### Endpoint and spec caveats
 
 - **`POST /2/chat/conversations/{id}/read` ignores unsupported body fields** (such as `seen_until_sequence_id`). Send an empty body to mark read up to the newest event, or pass `action_signatures` from `prepare_mark_conversation_read` to target a specific event.
-- **Message requests:** `GET /2/chat/message_requests/{id}` marks messages delivered (like opening the request in the X app), and **replying does not accept** the request — call `POST /2/chat/message_requests/{id}/accept`. `GET /2/chat/message_requests` is fixed at 75 requests / 15 minutes.
+- **Message requests:** `GET /2/chat/message_requests/{id}` marks messages delivered (like opening the request in the X app), and **replying does not accept** the request — call `POST /2/chat/message_requests/{id}/accept`. `GET /2/chat/message_requests` allows at most 75 requests per 15 minutes for each user on each app, whatever your access package allows. Your access package can set a lower limit; the lower of the two applies. Honor `retry-after` on a `429`.
 - **Pagination defaults & timeouts:** `GET /2/chat/conversations/{id}/events` defaults to `max_results=10` (up to 100). On `GET /2/chat/conversations`, use `max_results` of 25–100 (large pages can return `503`), keep filters identical when passing `pagination_token` (changing filters returns `400`), and keep paging while `has_more` is `true` even if a page is short or empty.
-- **OpenAPI response type on `POST /2/chat/conversations/{id}/members`:** The generated OpenAPI spec types the response as a Post, while the live response returns `{"data":{"current_member_ids":[...],"conversation_key_change_sequence_id":"..."}}`. Hand-parse this response when using spec-generated clients.
 
 ---
 
 ## Media encrypt and decrypt
 
 - Use the **same** conversation key (and version) as the message that references the attachment
-- Treat download responses as **ciphertext** until you run `decrypt_stream`
+- Treat download responses as **ciphertext** until you run `decrypt_file`
 - Infer MIME type **after** decrypt; the download `Content-Type` is often not the real image type
 
 Details: [Media](/xchat/media).
