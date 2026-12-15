@@ -3491,13 +3491,16 @@
             "OAuth2UserToken": [
               "calls.join"
             ]
+          },
+          {
+            "BearerToken": []
           }
         ],
         "tags": [
           "Calls"
         ],
         "summary": "Join a Call",
-        "description": "Starts a media session that takes part in the call as the authenticated user. The response carries a media_url and a short-lived media_token: open a WebSocket to media_url with the token as a Bearer credential to exchange PCM16 audio and events with the call; the user enters the call when the WebSocket connects. On a closed or trusted call the session asks the host first (admission: requires_approval).",
+        "description": "Starts a media session that takes part in the call as the authenticated user, or as a guest when called with an OAuth 2.0 Application-Only token on an open call. The response carries a media_url and a short-lived media_token: open a WebSocket to media_url with the token as a Bearer credential to exchange PCM16 audio and events with the call; the participant enters the call when the WebSocket connects. On a closed or trusted call a user session asks the host first (admission: requires_approval).",
         "operationId": "joinCall",
         "parameters": [
           {
@@ -3557,13 +3560,16 @@
             "OAuth2UserToken": [
               "calls.join"
             ]
+          },
+          {
+            "BearerToken": []
           }
         ],
         "tags": [
           "Calls"
         ],
         "summary": "Leave a Call",
-        "description": "Ends the authenticated user's media session in the call (its WebSocket receives session.ended with reason left) and removes the user from the call.",
+        "description": "Ends the media session in the call (its WebSocket receives session.ended with reason left) and removes the participant from the call. OAuth 2.0 Application-Only callers must pass the guest session_id returned by join.",
         "operationId": "leaveCall",
         "parameters": [
           {
@@ -3577,6 +3583,16 @@
             "style": "simple"
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeaveCallRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "The request has succeeded.",
@@ -17808,7 +17824,7 @@
               "maxItems": 100,
               "items": {
                 "type": "string",
-                "pattern": "^[A-Za-z0-9_]{1,15}$"
+                "pattern": "^[A-Za-z0-9_]{1,20}$"
               }
             },
             "explode": false,
@@ -17882,7 +17898,7 @@
             "required": true,
             "schema": {
               "type": "string",
-              "pattern": "^[A-Za-z0-9_]{1,15}$"
+              "pattern": "^[A-Za-z0-9_]{1,20}$"
             },
             "style": "simple"
           },
@@ -22952,6 +22968,8 @@
               "calls.join": "Join X calls for you, and listen, speak, send chat messages, and admit people who ask to join.",
               "calls.read": "View your X calls and the calls on your calendar.",
               "calls.write": "Start, schedule, change, and cancel X calls for you, and answer invitations.",
+              "developer.billing.manage": "Change your X API account billing settings, such as auto-recharge and your spend cap.",
+              "developer.billing.read": "View your X API account billing, balance, and invoices.",
               "developer.read": "View your developer accounts, apps, and settings.",
               "developer.write": "Create and manage your X Developer Platform account.",
               "dm.read": "Read all your Direct Messages.",
@@ -26326,10 +26344,10 @@
           },
           "handle": {
             "type": "string",
-            "description": "The bot's handle (X screen name): 5-15 characters, letters, numbers, or underscores.",
+            "description": "The bot's handle (X screen name): 5-20 characters, letters, numbers, or underscores.",
             "minLength": 5,
-            "maxLength": 15,
-            "pattern": "^[A-Za-z0-9_]{5,15}$"
+            "maxLength": 20,
+            "pattern": "^[A-Za-z0-9_]{5,20}$"
           },
           "org_only": {
             "type": "boolean",
@@ -37003,6 +37021,21 @@
           }
         }
       },
+      "JoinCallGuest": {
+        "type": "object",
+        "required": [
+          "display_name"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "description": "Display name shown for the guest in the call (1 to 50 characters).",
+            "minLength": 1,
+            "maxLength": 50
+          }
+        },
+        "additionalProperties": false
+      },
       "JoinCallMedia": {
         "type": "object",
         "properties": {
@@ -37040,6 +37073,10 @@
       "JoinCallRequest": {
         "type": "object",
         "properties": {
+          "guest": {
+            "description": "Guest identity for OAuth 2.0 Application-Only joins on open calls. Required for app-only tokens; rejected for user-context tokens.",
+            "$ref": "#/components/schemas/JoinCallGuest"
+          },
           "media": {
             "description": "The media session to start.",
             "$ref": "#/components/schemas/JoinCallMedia"
@@ -37150,6 +37187,18 @@
         "maxLength": 150,
         "example": "The President"
       },
+      "LeaveCallRequest": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "Media session id returned by join. Required for OAuth 2.0 Application-Only tokens; optional for user-context tokens.",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "additionalProperties": false
+      },
       "LeaveCallResponse": {
         "type": "object",
         "properties": {
@@ -37169,7 +37218,7 @@
         "properties": {
           "left": {
             "type": "boolean",
-            "description": "Whether the user left the call."
+            "description": "Whether the participant left the call."
           }
         },
         "additionalProperties": false
@@ -44499,10 +44548,10 @@
           },
           "handle": {
             "type": "string",
-            "description": "New handle (X screen name): 5-15 characters, letters, numbers, or underscores.",
+            "description": "New handle (X screen name): 5-20 characters, letters, numbers, or underscores.",
             "minLength": 5,
-            "maxLength": 15,
-            "pattern": "^[A-Za-z0-9_]{5,15}$"
+            "maxLength": 20,
+            "pattern": "^[A-Za-z0-9_]{5,20}$"
           }
         },
         "additionalProperties": false
