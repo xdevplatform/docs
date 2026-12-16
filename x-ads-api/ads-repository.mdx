@@ -102,19 +102,29 @@ Each endpoint allows **300 requests per 15-minute window, per app**. Every respo
 
 When you exceed the limit, the API returns HTTP `429`. Wait until `x-rate-limit-reset` before you send more requests.
 
-If the service is busy, the API returns HTTP `503` with a `Retry-After` header (for example, `Retry-After: 5`). Retry after that many seconds.
+A short-term burst cap also applies, so a quick burst of requests can return `429` before the 15-minute limit is used up. Space out your requests and back off when you get a `429`.
+
+If the service is busy or a query runs too long, the API returns HTTP `503` with `Retry-After: 5`. Retry after that many seconds. See [Errors](#errors).
 
 ---
 
 ## Errors
 
+Errors return a JSON body with an `error` message.
+
 | Status | Body | Cause |
 | :--- | :--- | :--- |
-| `400` | `{"error": "..."}` | A query parameter has an invalid value. The message names the allowed values. |
+| `400` | `{"error": "unknown parameter: <name>"}` | The request has a query parameter the endpoint does not accept. Search accepts only `q`, `types`, `countries`, `from`, `to`, `status`, `targeting`, `age`, `gender`, `reachMin`, `reachMax`, `sort`, and `page`. Suggest advertisers accepts only `q`. Get a record accepts none. There is no `limit` parameter: the page size is fixed at 12. |
+| `400` | `{"error": "<param> must be an integer"}` | `reachMin`, `reachMax`, or `page` is not an integer. |
+| `400` | `{"error": "<param> is out of range"}` | An integer parameter is too large or too small. |
+| `400` | `{"error": "<param> must be a date (YYYY-MM-DD)"}` | `from` or `to` is not a valid `YYYY-MM-DD` date. |
+| `400` | `{"error": "..."}` | A parameter has a value that is not allowed. The message names the allowed values. |
 | `401` | | The Bearer token is missing or invalid. |
 | `404` | `{"error": "not found"}` | No record has that ID. |
-| `429` | | The app exceeded the rate limit. |
-| `503` | | The service is busy. Retry after the `Retry-After` seconds. |
+| `429` | | The app exceeded the rate limit or the short-term burst cap. Back off, then retry. |
+| `500` | `{"error": "internal error"}` | An unexpected error. |
+| `503` | `{"error": "query timed out"}` | The query ran too long. Retry after the `Retry-After` seconds; if it keeps timing out, narrow the search with `countries`, `from`, and `to`. |
+| `503` | `{"error": "service busy"}` | The service is busy. Retry after the `Retry-After` seconds. |
 
 ---
 
