@@ -275,7 +275,7 @@ Understanding what a `Chat` instance stores in memory helps you avoid redundant 
 | Cached state | Scope | Behavior |
 |:-------------|:------|:---------|
 | **Stored public keys** | Per `Chat`, keyed by `(userId, publicKeyVersion)` | Populated only by `addPublicKeys`, `addSigningKeys`, `setSigningKeys`, and `resolvePublicKeys`. Keys embedded inside events are never trusted or added to the store. |
-| **Key-binding validation** | Checked on verification and key wrapping | Every signing key must have a valid `identity_public_key_signature`. Invalid entries are ignored on prepare calls and reported in `rejectedSigningKeys` on `decryptEvents`. |
+| **Key-binding validation** | Checked on verification and key wrapping | For user public keys, an absent or empty `identity_public_key_signature` is accepted when both `public_key` and `signing_public_key` decode as valid P-256 keys; any present signature is verified and rejected on mismatch. Connected-app keys always require a non-empty, valid `identity_public_key_signature`. Invalid entries are ignored on prepare calls and reported in `rejectedSigningKeys` on `decryptEvents`. |
 | **Missing-lookup cooldown** | Per `Chat`, keyed by `(userId, publicKeyVersion)` | If a lookup fails to return the requested key, the SDK waits **1 minute** before asking `resolvePublicKeys` or returning that user from `missingPublicKeys` again. A different key version for the same user is requested immediately. |
 | **Conversation-key cache** | Per `Chat`, keyed by `(conversationId, conversationKeyVersion)` | Calling `setResolvePublicKeys` (or passing `resolvePublicKeys` to `createChat`) automatically turns on `setCacheKeys(true)`. Turn it off afterwards if you do not want cached conversation keys. |
 
@@ -382,4 +382,4 @@ In Python, Go, Rust, Java, Ruby, and PHP, the hook runs on the calling thread, s
 
 ## Verify fetched keys manually
 
-If you pass explicit `publicKeys` directly into a prepare method without going through `addPublicKeys` or `resolvePublicKeys`, verify every fetched record's key binding first with `verifyKeyBinding(identityPublicKey, signingPublicKey, identityPublicKeySignature)`. This confirms that the identity key was signed by the matching signing key before you wrap a conversation key to it.
+If you pass explicit `publicKeys` directly into a prepare method without going through `addPublicKeys` or `resolvePublicKeys`, verify every fetched record that includes an `identity_public_key_signature` (and every connected-app entry, which always requires one) with `verifyKeyBinding(identityPublicKey, signingPublicKey, identityPublicKeySignature)`. This confirms that the identity key was signed by the matching signing key before you wrap a conversation key to it. User public-key records with an absent or empty `identity_public_key_signature` are accepted by the SDK when both public keys decode as valid P-256 keys.
