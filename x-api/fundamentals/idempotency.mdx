@@ -1,0 +1,202 @@
+---
+title: Idempotent requests
+description: "Safely retry mutating X API v2 POST requests with the Idempotency-Key header without creating duplicates or double-billing credits."
+sidebarTitle: Idempotency
+keywords: ["idempotency", "Idempotency-Key", "Idempotency-Replayed", "safe retries", "POST retries", "duplicate posts", "409 idempotency-conflict", "422 idempotency-key-mismatch"]
+---
+
+The X API v2 supports Stripe-style idempotency via the `Idempotency-Key` request header so you can safely retry mutating `POST` requests after network timeouts, `429 Too Many Requests`, or `5xx` errors without creating duplicate resources or double-billing credits and usage caps.
+
+---
+
+## How it works
+
+1. **Generate a unique key** (UUIDv4 recommended) for each logical mutation and send it in the `Idempotency-Key` HTTP header.
+2. **In-flight protection:** When the first attempt arrives, the API claims an atomic in-flight lock (60-second TTL) tied to your app, authenticated principal, and key.
+3. **24-hour response replay:** Once the request finishes with a deterministic status (`2xx`, `400`, `404`, `409`, or `422`), the API caches the response alongside a SHA-256 fingerprint of the method, path, query string, and request body for **24 hours**.
+4. **Safe retries:** Retrying with the same `Idempotency-Key` and identical request returns the cached response verbatim with the `Idempotency-Replayed: true` response header—without re-executing the mutation or charging credits a second time.
+5. **Transient failures release the lock:** If the initial attempt fails with a transient, auth, or billing status (`401`, `402`, `403`, `429`, `5xx`) or is canceled before completion, the in-flight lock is released so you can immediately retry with the same key.
+
+---
+
+## Supported endpoints
+
+Idempotency is currently supported on the following public X API v2 `POST` endpoints:
+
+| Endpoint | Operation |
+|:---------|:----------|
+| `POST /2/tweets` | Create a Post |
+| `POST /2/users/:id/likes` | Like a Post |
+| `POST /2/users/:id/retweets` | Repost a Post |
+| `POST /2/users/:id/bookmarks` | Bookmark a Post |
+| `POST /2/lists` | Create a List |
+
+<Note>
+Sending `Idempotency-Key` on any other endpoint has no effect—the header is safely ignored. Idempotency replay is best-effort and also bypassed for Zero-Data-Retention callers and request bodies larger than 1 MiB.
+</Note>
+
+---
+
+## Key format & limits
+
+| Constraint | Value |
+|:-----------|:------|
+| **Header name** | `Idempotency-Key` |
+| **Allowed characters** | 1–255 visible ASCII characters (`0x21`–`0x7E`, regex `^[!-~]{1,255}$`) — no whitespace or control characters |
+| **Replay response header** | `Idempotency-Replayed: true` |
+| **Completed entry TTL** | 24 hours |
+| **In-flight lock TTL** | 60 seconds |
+| **Max request body size** | 1 MiB (larger payloads bypass idempotency) |
+| **Max cached response body size** | 256 KiB (larger responses still succeed once; retries return `409 idempotency-response-unavailable`) |
+
+---
+
+## Examples
+
+<CodeGroup>
+
+```bash curl
+IDEMPOTENCY_KEY=$(uuidgen)
+
+curl -i -X POST 'https://api.x.com/2/tweets' \
+  -H "Authorization: Bearer $X_ACCESS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
+  -d '{"text":"Hello from an idempotent request!"}'
+```
+
+```bash xurl
+# Explicit key reused across retries
+xurl -X POST /2/tweets \
+  --idempotency-key "post-2026-12-14-001" \
+  --retry 3 \
+  -d '{"text":"Hello from xurl!"}'
+
+# Or let xurl auto-generate and reuse a UUIDv4 key when --retry > 0 on POST
+xurl post "Hello from xurl!" --retry 3
+```
+
+```python Python (XDK)
+import os
+from xdk import Client
+
+# When max_retries > 0, the Python XDK automatically generates and reuses
+# one UUIDv4 Idempotency-Key across retry attempts on POST requests.
+client = Client(
+    access_token=os.environ["X_ACCESS_TOKEN"],
+    max_retries=3,
+)
+
+created = client.posts.create(body={"text": "Hello from Python XDK!"})
+print(created.data)
+```
+
+```typescript TypeScript (XDK)
+import { Client } from "@xdevplatform/xdk";
+
+// With retry enabled, the TypeScript XDK automatically generates and reuses
+// one UUIDv4 Idempotency-Key across retry attempts on POST requests.
+const client = new Client({
+  accessToken: process.env.X_ACCESS_TOKEN,
+  retry: true,
+  maxRetries: 3,
+});
+
+// Or pass an explicit key via RequestOptions.idempotencyKey
+const result = await client.request("POST", "/2/tweets", {
+  idempotencyKey: crypto.randomUUID(),
+  body: JSON.stringify({ text: "Hello from TypeScript XDK!" }),
+});
+```
+
+```java Java (XDK)
+import com.x.xdk.XClient;
+import java.util.Collections;
+import java.util.UUID;
+
+XClient client = XClient.builder()
+    .accessToken(System.getenv("X_ACCESS_TOKEN"))
+    .retry(true)
+    .maxRetries(3)
+    .build();
+
+// Retried POST calls auto-generate and reuse a UUIDv4 Idempotency-Key,
+// or supply an explicit key in extraHeaders:
+String key = UUID.randomUUID().toString();
+client.sendJson(
+    "POST",
+    "/2/tweets",
+    null,
+    Collections.singletonMap("Idempotency-Key", key),
+    Collections.singletonMap("text", "Hello from Java XDK!"),
+    "application/json",
+    Collections.singletonList("OAuth2UserToken"),
+    com.fasterxml.jackson.databind.JsonNode.class
+);
+```
+
+```csharp C# (XDK)
+using Xdk;
+
+using var client = new XClient(new XClientOptions
+{
+    AccessToken = Environment.GetEnvironmentVariable("X_ACCESS_TOKEN"),
+    Retry = true,
+    MaxRetries = 3,
+});
+
+// Retried POST calls auto-generate and reuse a UUIDv4 Idempotency-Key,
+// or supply an explicit key in extraHeaders:
+var key = Guid.NewGuid().ToString("D");
+await client.SendJsonAsync<System.Text.Json.JsonElement>(
+    HttpMethod.Post,
+    "/2/tweets",
+    queryParams: null,
+    extraHeaders: new Dictionary<string, string> { ["Idempotency-Key"] = key },
+    body: new { text = "Hello from C# XDK!" },
+    contentType: "application/json",
+    securitySchemes: new[] { "OAuth2UserToken" }
+);
+```
+
+```ruby Ruby (XDK)
+require "securerandom"
+require "xdk"
+
+# With max_retries > 0, the Ruby XDK auto-generates and reuses a UUIDv4
+# Idempotency-Key across retry attempts on POST requests.
+client = Xdk::Client.new(
+  access_token: ENV.fetch("X_ACCESS_TOKEN"),
+  max_retries: 3
+)
+
+client.execute_request(
+  method: "POST",
+  path: "/2/tweets",
+  schemes: ["OAuth2UserToken"],
+  headers: { "Idempotency-Key" => SecureRandom.uuid },
+  body: { text: "Hello from Ruby XDK!" }
+)
+```
+
+</CodeGroup>
+
+---
+
+## Error handling
+
+All idempotency errors are returned as structured RFC 7807 `application/problem+json` payloads:
+
+| HTTP Status | Problem `type` | Cause | What to do |
+|:------------|:---------------|:------|:-----------|
+| **400** | `https://api.x.com/2/problems/invalid-request` | `Idempotency-Key` is empty, longer than 255 characters, or contains whitespace/non-ASCII characters | Send a valid 1–255 visible ASCII key (such as a UUIDv4) |
+| **409** | `https://api.x.com/2/problems/idempotency-conflict` | An earlier request with the same key and fingerprint is still in flight | Wait for `Retry-After` (typically `1` second) and retry with the same key |
+| **409** | `https://api.x.com/2/problems/idempotency-response-unavailable` | The earlier request completed, but its response body exceeded 256 KiB or could not be cached for replay | **Do not retry** the mutation; read back the resource state to confirm the outcome |
+| **422** | `https://api.x.com/2/problems/idempotency-key-mismatch` | The same `Idempotency-Key` was reused with a different path, query string, or request body | Generate a fresh `Idempotency-Key` for any new or modified payload |
+
+---
+
+## Related resources
+
+- [Response Codes & Errors](/x-api/fundamentals/response-codes-and-errors) — Full catalog of HTTP status codes, RFC 7807 Problem types, and `x-request-id`
+- [Rate Limits](/x-api/fundamentals/rate-limits) — Handling `429 Too Many Requests` and `Retry-After`
