@@ -1,11 +1,11 @@
 ---
 title: Ads Repository API
 sidebarTitle: Overview
-description: Search X's public ads repository under Article 39 of the EU Digital Services Act. Free with an app-only Bearer token.
-keywords: ["ads repository", "ad repository", "ads library", "ad transparency", "Digital Services Act", "DSA", "DSA Article 39", "paid partnerships", "statement of reasons", "X Ads API"]
+description: Search X's public repository of ads shown in the EU. Free with an app-only Bearer token.
+keywords: ["ads repository", "ad repository", "ads library", "ad transparency", "Digital Services Act", "DSA", "paid partnerships", "statement of reasons", "X Ads API"]
 ---
 
-**Programmatic access to X's ads repository, the public record of ads shown in the EU under Article 39 of the Digital Services Act (DSA).**
+The Ads Repository API gives programmatic access to X's ads repository, the public record of ads shown in the EU that X keeps under the Digital Services Act.
 
 ## Quick links
 
@@ -15,9 +15,7 @@ keywords: ["ads repository", "ad repository", "ads library", "ad transparency", 
 
 ## Overview
 
-The Ads Repository API returns the same records as the public [ads repository website](https://ads.x.com/ads-repository). Each record describes one ad or one paid partnership post: who ran it, what it said, when and where it was shown, how many people it reached, and which targeting parameters it used.
-
-Researchers, journalists, civil society organizations, regulators, and anyone else can use it to study advertising on X at scale.
+The API returns the same records as the [ads repository website](https://ads.x.com/ads-repository). Each record is one ad or one paid partnership post, with who ran it, the post, where and when it was shown, its reach, and its targeting.
 
 * **Base URL:** `https://ads-api.x.com`
 * **Authentication:** OAuth 2.0 App-Only (Bearer token)
@@ -27,7 +25,7 @@ Researchers, journalists, civil society organizations, regulators, and anyone el
 
 ### Who can use it
 
-Anyone with an [X Developer Platform](https://console.x.com) app. You do **not** need an ads account, a payment method, or Ads API access, and there is no extra registration.
+Anyone with an [X Developer Platform](https://console.x.com) app. You don't need an ads account, a payment method, or Ads API access.
 
 ### Record types
 
@@ -36,11 +34,11 @@ Anyone with an [X Developer Platform](https://console.x.com) app. You do **not**
 | `AD` | An ad run through X Ads. The record names the advertiser and the payer, and lists the targeting parameters the ad used. |
 | `PAID_PARTNERSHIP` | An organic post that its author labelled as a paid partnership. The record names the creator and includes the post's engagement. Partnerships have no advertiser, payer, or targeting. |
 
-A post that ran as an ad **and** was labelled as a paid partnership appears once, as an `AD` record.
+A post that ran as an ad and was also labelled as a paid partnership appears once, as an `AD` record.
 
 ### Removed ads
 
-When X removes an ad for violating its ads policies, the record keeps the ad's ID, dates, impressions, reach, and per-country delivery, and adds an `enforcement` object with a statement of reasons. The advertiser, payer, post content, and targeting are omitted, as Article 39(3) of the DSA requires. Text and advertiser searches never match removed ads.
+When X removes an ad for violating its ads policies, the record keeps the ad's ID, dates, impressions, reach, and per-country delivery, and adds an `enforcement` object with a statement of reasons. The advertiser, payer, post, and targeting are left out. Text and advertiser searches never match removed ads.
 
 ### Retention
 
@@ -102,9 +100,9 @@ Each endpoint allows **300 requests per 15-minute window, per app**. Every respo
 
 When you exceed the limit, the API returns HTTP `429`. Wait until `x-rate-limit-reset` before you send more requests.
 
-A short-term burst cap also applies, so a quick burst of requests can return `429` before the 15-minute limit is used up. Space out your requests and back off when you get a `429`.
+A short-term burst cap also applies, so many requests in a few seconds can return `429` before the 15-minute limit is used up. Space out your requests.
 
-If the service is busy or a query runs too long, the API returns HTTP `503` with `Retry-After: 5`. Retry after that many seconds. See [Errors](#errors).
+If the service is busy or a query runs too long, the API returns HTTP `503` with `Retry-After: 5`. See [Errors](#errors).
 
 ---
 
@@ -114,7 +112,7 @@ Most errors return a JSON body with an `error` message. Authentication errors us
 
 | Status | Body | Cause |
 | :--- | :--- | :--- |
-| `400` | `{"error": "unknown parameter: <name>"}` | The request has a query parameter the endpoint does not accept. Search accepts only `q`, `types`, `countries`, `from`, `to`, `status`, `targeting`, `age`, `gender`, `reachMin`, `reachMax`, `sort`, and `page`. Suggest advertisers accepts only `q`. Get a record accepts none. There is no `limit` parameter: the page size is fixed at 12. |
+| `400` | `{"error": "unknown parameter: <name>"}` | The endpoint does not accept that query parameter. See each endpoint's parameters in the [API Reference](/x-ads-api/ads-repository/reference). There is no `limit` parameter; pages are always 12 records. |
 | `400` | `{"error": "<param> must be an integer"}` | `reachMin`, `reachMax`, or `page` is not an integer. |
 | `400` | `{"error": "<param> is out of range"}` | An integer parameter is too large or too small. |
 | `400` | `{"error": "<param> must be a date (YYYY-MM-DD)"}` | `from` or `to` is not a valid `YYYY-MM-DD` date. |
@@ -122,15 +120,15 @@ Most errors return a JSON body with an `error` message. Authentication errors us
 | `400` | `{"errors":[{"message":"Bad Authentication data","code":215}]}` | The request has no `Authorization` header. |
 | `401` | `{"errors":[{"message":"Invalid or expired token","code":89}]}` | The Bearer token is invalid or expired. |
 | `404` | `{"error": "not found"}` | No record has that ID. |
-| `429` | | The app exceeded the rate limit or the short-term burst cap. Back off, then retry. |
+| `429` | | The app went over the rate limit or the burst cap. |
 | `500` | `{"error": "internal error"}` | An unexpected error. |
-| `503` | `{"error": "query timed out"}` | The query ran too long. Retry after the `Retry-After` seconds; if it keeps timing out, narrow the search with `countries`, `from`, and `to`. |
-| `503` | `{"error": "service busy"}` | The service is busy. Retry after the `Retry-After` seconds. |
+| `503` | `{"error": "query timed out"}` | The query ran too long. Retry after `Retry-After` seconds. If it keeps timing out, narrow the search with `countries`, `from`, and `to`. |
+| `503` | `{"error": "service busy"}` | The service is busy. Retry after `Retry-After` seconds. |
 
 ---
 
 ## Best practices
 
 * **Narrow large searches.** A search returns at most 200 pages (2,400 records). For larger result sets, split the query by `countries` or by `from` and `to` date ranges.
-* **Sync once per day.** The data refreshes daily, so polling more often returns the same records.
-* **Treat reach as a range.** Reach is a band at two significant figures, not an exact count. See [Reach bands](/x-ads-api/ads-repository/reference#reach-bands).
+* **Sync once a day.** The data refreshes daily.
+* **Treat reach as a range.** Reach is a band, not an exact count. See [Reach bands](/x-ads-api/ads-repository/reference#reach-bands).
