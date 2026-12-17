@@ -285,7 +285,7 @@ All six message encrypt methods return a `SendPayload`. Post `payload.requestBod
 | Method | Purpose | Required fields |
 |:-------|:--------|:----------------|
 | `encryptMessage` | Send a new text message, attachment, quick reply, or CTA | `conversationId`, `text` |
-| `encryptReply` | Send a threaded reply with a validated quote preview | `conversationId`, `text`, and `replyToEvent` (or explicit `replyToSequenceId` + `replyToMessageId`) |
+| `encryptReply` | Send a threaded reply with a validated quote preview | `conversationId`, `text`, and `replyToEvents` or `replyToEvent` (or explicit `replyToSequenceId` + `replyToMessageId`) |
 | `encryptForward` | Forward an existing message as the X apps' forward sheet does | `conversationId`, `forwardedText` (empty only if `attachments` is set) |
 | `encryptAddReaction` | Add an emoji reaction to a message or single attachment | `emoji` and `targetEvent` (or explicit `conversationId` + `targetMessageSequenceId`) |
 | `encryptRemoveReaction` | Remove an emoji reaction using the same parameters as add | `emoji` and `targetEvent` (or explicit `conversationId` + `targetMessageSequenceId`) |
@@ -536,13 +536,44 @@ When operating an account you own directly (a self-hosted server for your own ac
 
 ### Replies, edits, and single-attachment targets
 
-Pass `replyToEvent` (the raw base64 event) whenever you still have it. The SDK derives the quoted preview from the event and embeds the signed original so recipients can validate it.
+When replying to a message, pass every raw base64 event you hold for the target message in `replyToEvents` (`reply_to_events` in Python, Rust, and Ruby; `ReplyToEvents` in Go and C#). Events can be in any order and may include the original message, any edits, and any conversation key-change events (unrelated events are ignored). The SDK identifies the original message, selects the latest edit of that target by the original sender (highest `sequence_id`), and uses any key-change events as fallback keys after the cache.
 
-- If the original message was encrypted under an older conversation key version, pass those raw key-change events in `replyToCkces`.
-- If the original message was edited, pass the raw edit event in `replyToEditEvent` so the preview quotes the edited text.
-- On receive, check `event.replyPreviewValidation` (`"valid"` or `"invalid"` in JavaScript, `"Valid"` or `"Invalid"` in other bindings). Treat `"invalid"` or absent validation on a preview as untrusted.
-- To reply or react to one attachment of a multi-attachment message (such as one photo in an album), pass `replyToAttachmentId` on `EncryptReplyParams` or `targetAttachmentId` on `EncryptReactionParams`. Both require the raw event (`replyToEvent` or `targetEvent`) and work on v1 messages that assign each attachment an `attachmentId`.
-- Give a freshly sent message a few seconds to deliver before sending its first edit. If an edit arrives before the original message on a client, the original may never appear.
+<Tabs>
+  <Tab title="TypeScript">
+    ```typescript
+    const reply = await appChat.encryptReplyAsync({
+      conversationId,
+      text: "Sounds good.",
+      replyToEvents: [edit2EventB64, keyChangeEventB64, originalEventB64, edit1EventB64],
+    });
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    reply = app_chat.encrypt_reply(
+        EncryptReplyParams(
+            conversation_id,
+            "Sounds good.",
+            reply_to_events=[edit2_event_b64, key_change_event_b64, original_event_b64, edit1_event_b64],
+        )
+    )
+    ```
+  </Tab>
+  <Tab title="Go">
+    ```go
+    reply, _ := appChat.EncryptReply(chatxdk.EncryptReplyParams{
+        ConversationID: conversationID,
+        Text:           "Sounds good.",
+        ReplyToEvents:  []string{edit2EventB64, keyChangeEventB64, originalEventB64, edit1EventB64},
+    })
+    ```
+  </Tab>
+</Tabs>
+
+- **Explicit overrides:** Passing `replyToEvent`, `replyToEditEvent`, or `replyToCkces` directly still works and overrides what `replyToEvents` derives. Passing an explicit `replyToEditEvent` that targets a different message or comes from a different sender fails with `InvalidInput`.
+- **Preview validation on receive:** Check `event.replyPreviewValidation` (`"valid"` or `"invalid"` in JavaScript, `"Valid"` or `"Invalid"` in other bindings). Treat `"invalid"` or absent validation on a preview as untrusted.
+- **Single-attachment targets:** To reply or react to one attachment of a multi-attachment message (such as one photo in an album), pass `replyToAttachmentId` on `EncryptReplyParams` or `targetAttachmentId` on `EncryptReactionParams`. Both require the raw event (`replyToEvents`/`replyToEvent` or `targetEvent`) and work on v1 messages that assign each attachment an `attachmentId`.
+- **Edit timing:** Give a freshly sent message a few seconds to deliver before sending its first edit. If an edit arrives before the original message on a client, the original may never appear.
 
 ---
 
@@ -550,7 +581,72 @@ Pass `replyToEvent` (the raw base64 event) whenever you still have it. The SDK d
 
 ### Rich-text entities
 
-The SDK does not auto-detect URLs or mentions in `text`. To make links or mentions clickable, pass `entities` using **UTF-16 code-unit offsets** as a non-empty half-open range `[start, end)` (`start` inclusive, `end` exclusive, with neither offset splitting a surrogate pair).
+When `entities` is left unset on `encryptMessage`, `encryptReply`, `encryptForward` (both `forwardedEntities` and comment `entities`), or `encryptEdit`, the SDK automatically extracts emails, URLs, `@mentions`, `#hashtags`, and `$cashtags` from the text using valid **UTF-16 code-unit offsets**.
+
+- **Override extraction:** Pass an explicit `entities` list to replace automatic extraction (for example, to supply custom ranges or `"address"` / `"phone_number"` entities).
+- **Opt out or clear on edit:** Pass an explicit empty list (`[]`, or a non-nil empty `[]chatxdk.EntityTuple{}` in Go) to send no entities, or to clear any entities the original message carried when editing.
+
+<Tabs>
+  <Tab title="TypeScript">
+    ```typescript
+    // Automatic extraction (entities omitted): links and @mentions are detected automatically.
+    const auto = await appChat.encryptMessageAsync({
+      conversationId,
+      text: "Hi @alice, see https://x.com",
+    });
+
+    // Explicit list overrides automatic extraction.
+    const custom = await appChat.encryptMessageAsync({
+      conversationId,
+      text: "Visit https://x.com",
+      entities: [[6, 19, "url"]],
+    });
+
+    // Explicit empty list sends no entities (and clears entities on encryptEdit).
+    const plain = await appChat.encryptMessageAsync({
+      conversationId,
+      text: "Hi @alice, see https://x.com",
+      entities: [],
+    });
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    # Automatic extraction (entities omitted):
+    auto = app_chat.encrypt_message(
+        EncryptMessageParams(conversation_id, "Hi @alice, see https://x.com")
+    )
+
+    # Explicit list overrides automatic extraction:
+    custom = app_chat.encrypt_message(
+        EncryptMessageParams(conversation_id, "Visit https://x.com", entities=[(6, 19, "url")])
+    )
+
+    # Explicit empty list sends no entities (and clears entities on encrypt_edit):
+    plain = app_chat.encrypt_message(
+        EncryptMessageParams(conversation_id, "Hi @alice, see https://x.com", entities=[])
+    )
+    ```
+  </Tab>
+  <Tab title="Go">
+    ```go
+    // Automatic extraction (Entities is nil):
+    auto, _ := appChat.EncryptMessage(chatxdk.EncryptMessageParams{
+        ConversationID: conversationID,
+        Text:           "Hi @alice, see https://x.com",
+    })
+
+    // Explicit empty slice sends no entities (and clears entities on EncryptEdit):
+    plain, _ := appChat.EncryptMessage(chatxdk.EncryptMessageParams{
+        ConversationID: conversationID,
+        Text:           "Hi @alice, see https://x.com",
+        Entities:       []chatxdk.EntityTuple{},
+    })
+    ```
+  </Tab>
+</Tabs>
+
+When passing `entities` manually, use a non-empty half-open range `[start, end)` of **UTF-16 code units** (`start` inclusive, `end` exclusive, with neither offset splitting a surrogate pair):
 
 - **JavaScript, Python, and Go** use positional tuples: `[start, end, type]` (Python `(start, end, type)`).
 - **Rust, C#, Java, Ruby, and PHP** use `EntityDescriptor` objects (`{ start, end, entity_type }`).
