@@ -189,7 +189,7 @@ Every `/2/chat/*` and `/2/users/*/public_keys` route requires **user-context aut
     <Note>
     - **Auth:** `POST /2/activity/subscriptions` accepts both OAuth 2.0 user tokens (`dm.read`) and OAuth 1.0a user tokens (**"Read, Write and Direct Messages"**) for `chat.*` events. OAuth 1.0a tokens without that permission get `403 oauth1-permissions` when subscribing to `chat.*` or `dm.*` events.
     - **Group joins:** Subscribe to `chat.conversation.join` so bots learn when added to a group and receive the group conversation key.
-    - **During cutover:** Each message arrives one way only: unencrypted messages as `dm.received` and encrypted messages as `chat.received`. Subscribe to both until cutover. If you get X Chat events through both the Account Activity API and X Activity, deduplicate on the message ID.
+    - **During cutover:** Each message arrives one way only, except message requests: unencrypted messages arrive as `dm.received` and encrypted messages as `chat.received`, but plain-text message requests currently arrive on both the X Chat events (with `is_message_request: true`) and the legacy DM events. Subscribe to both until cutover and drop duplicate message requests by message ID, not `event_uuid` (see [Message requests during migration](#message-requests-during-migration)). If you get X Chat events through both the Account Activity API and X Activity, deduplicate on the message ID.
     - **Sender profiles:** Chat events include profile details for the sender and subscribed user in `includes.users` (match `payload.sender_id` against `includes.users[].id`). Because `includes` is best-effort, fall back to `GET /2/users?ids=...` or `GET /2/chat/conversations?expansions=participant_ids&user.fields=...` and cache by user ID if a profile is omitted or you need extra fields.
     </Note>
   </Tab>
@@ -215,6 +215,15 @@ Every `/2/chat/*` and `/2/users/*/public_keys` route requires **user-context aut
     | **Messaging accounts without X Chat keys** | Recipients without X Chat keys cannot receive encrypted messages (and nothing falls back to unencrypted). |
   </Tab>
 </Tabs>
+
+### Message requests during migration
+
+A plain-text 1:1 message request (a first unencrypted message from someone the account doesn't already talk to) currently arrives on both sides: as X Chat events and as legacy DM events (`dm.*` and `GET /2/dm_events`, which has no request flag). If you consume both, you get each message request twice.
+
+- **Read requests from the X Chat side:** `chat.received` / `chat.sent` and Account Activity `chat_message_events` with `is_message_request: true`, or [`GET /2/chat/message_requests`](/x-api/chat/get-chat-message-requests). See [Handling message requests](/xchat/message-requests).
+- **Accept explicitly:** Call [`POST /2/chat/message_requests/{id}/accept`](/x-api/chat/accept-a-chat-message-request). Replying does not accept a request, and requests stay plain text until accepted. There is no decline route: [deleting the conversation](/x-api/chat/delete-a-chat-conversation) declines the request.
+- **Drop duplicates by message ID:** If you keep legacy DM events or `GET /2/dm_events` running, deduplicate message requests on the message ID: the legacy DM event `id` is the same as the X Chat message's sequence `id`. `event_uuid` differs between the two copies, so it does not catch this duplicate (it still catches redelivery of the same event).
+- **Polling caveats:** `GET /2/chat/message_requests` uses an offset cursor, so accepting or deleting requests between pages, or new requests arriving, can skip or repeat requests. Avoid changing request state mid-pagination, or re-poll from the first page. The route allows 75 requests per 15 minutes.
 
 ---
 
@@ -362,7 +371,7 @@ Reference pages: [Real-time events](/xchat/real-time-events), [Handling message 
     </Steps>
 
     <Note>
-    **Move all services for an account together:** While any service still holds an active legacy DM connection for an account through an allowlisted app, new 1:1 chats stay unencrypted and key setup can fail with `403`. Move all legacy DM calls for that account to the X Chat API together when switching, and keep handling legacy `dm.*` events alongside `chat.*` until cutover, because unencrypted messages still arrive only as legacy DM events.
+    **Move all services for an account together:** While any service still holds an active legacy DM connection for an account through an allowlisted app, new 1:1 chats stay unencrypted and key setup can fail with `403`. Move all legacy DM calls for that account to the X Chat API together when switching, and keep handling legacy `dm.*` events alongside `chat.*` until cutover, because unencrypted messages other than message requests still arrive only as legacy DM events.
     </Note>
   </Tab>
 
@@ -398,7 +407,8 @@ Reference pages: [Real-time events](/xchat/real-time-events), [Handling message 
 
     - First messages from non-followers land in `GET /2/chat/message_requests`, not `/2/chat/conversations`. It allows at most **75 requests per 15 minutes** for each user on each app, whatever your access package allows. Your access package can set a lower limit; the lower of the two applies. Honor `retry-after` on a `429`.
     - Calling `GET /2/chat/message_requests/{id}` has a side effect — it marks messages delivered (like opening the request in the X app).
-    - **Replying does not accept a request** — call `POST /2/chat/message_requests/{id}/accept`.
+    - **Replying does not accept a request** — call `POST /2/chat/message_requests/{id}/accept`. There is no decline route: deleting the conversation declines the request.
+    - Message requests also arrive as legacy DM events until cutover. See [Message requests during migration](#message-requests-during-migration) for deduplication and pagination caveats.
     - **Sending a message request (Enterprise apps):** To reach someone who doesn't follow you and hasn't accepted your messages, send the first message as plain text with `content.message` on [`POST /2/chat/conversations/{id}/messages`](/x-api/chat/send-chat-message), without setting up a conversation key. The response includes `"is_message_request": true`. Once the recipient accepts, the conversation is trusted and you send encrypted with `chat-xdk` as usual. Message requests are 1:1 only, the sending account needs X Chat set up (`400 xchat-setup-required`), and the usual daily limits on message requests apply. See [Can I start a chat with someone who doesn't follow me?](/xchat/migrate-from-legacy-dms/faq#can-i-start-a-chat-with-someone-who-doesnt-follow-me)
   </Tab>
 
@@ -419,7 +429,7 @@ Reference pages: [Real-time events](/xchat/real-time-events), [Handling message 
 
 **Codebase & authentication**
 - [ ] Zero remaining calls to `/2/dm_events`, `/2/dm_conversations`, v1.1 `direct_messages/*`, or `media_category=dm_*`.
-- [ ] Account Activity DM webhooks and XAA `dm.*` subscriptions stay active and handled alongside `chat.*` until cutover, because unencrypted messages still arrive only as legacy DM events.
+- [ ] Account Activity DM webhooks and XAA `dm.*` subscriptions stay active and handled alongside `chat.*` until cutover, because unencrypted messages other than message requests still arrive only as legacy DM events. Message requests, which arrive on both, are deduplicated by message ID.
 - [ ] User-context tokens on every `/2/chat/*` and `/2/users/*/public_keys` route; App-Only Bearer used **only** on `GET /2/activity/stream`.
 - [ ] OAuth 2.0 apps request `tweet.read users.read dm.read dm.write media offline.access` and verify media download succeeds (`media`). OAuth 1.0a apps have **"Read, Write and Direct Messages"** and a plan to move to OAuth 2.0 before March 31, 2027.
 

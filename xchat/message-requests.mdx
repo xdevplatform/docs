@@ -47,6 +47,10 @@ They use the same payload shape and field names as other `chat.received` and `ch
 
 On both X Activity (`chat.received` / `chat.sent`) and Account Activity (`chat_message_events`) deliveries, `conversation_id` arrives in REST hyphen form (`lower-higher`), `id` is the event's Snowflake sequence ID, and `created_at` is an ISO-8601 UTC timestamp (X Activity payloads also keep `created_at_msec`). Calling `.replace(":", "-")` (as shown below) remains safe for backward compatibility with older deliveries.
 
+<Note>
+**Also consuming legacy DM events?** Until cutover, plain-text message requests also arrive as legacy DM events (`dm.*`) and in `GET /2/dm_events`, which has no request flag. The legacy DM event `id` is the same as the X Chat message's sequence `id`, so drop duplicates by message ID. `event_uuid` differs between the two copies and does not catch this duplicate. See [Message requests during migration](/xchat/migrate-from-legacy-dms#message-requests-during-migration).
+</Note>
+
 ---
 
 ## Decode message requests with the Chat XDK
@@ -240,6 +244,8 @@ Use the REST message-request routes with the user's OAuth token to list pending 
 | [`GET /2/chat/message_requests`](/x-api/chat/get-chat-message-requests) | List pending requests in one inbox | Pass `inbox_type=you_may_know` (Priority tab, default) or `inbox_type=low_quality` (Hidden tab), plus `max_results` and `pagination_token`. Returns hyphenated `conversation_id`, `sender_id`, `encoded_message_create_event`, `message_events`, and `conversation_key_events`. Accepting or deleting requests between pages can skip or repeat items, and a page can be empty while `next_token` is set. |
 | [`GET /2/chat/message_requests/{id}`](/x-api/chat/get-chat-message-request) | Inspect one 1:1 request | `{id}` is the other user's ID or hyphenated `user1-user2`. Returns `message_request_state` (`received`, `sent`, or `none`) and newest events. Like opening a request in the X app, reading it marks returned messages delivered and updates the unread badge. |
 | [`POST /2/chat/message_requests/{id}/accept`](/x-api/chat/accept-a-chat-message-request) | Accept a pending request | Moves the conversation to the user's main inbox. Returns `404` if there is no pending request (including after it is already accepted). **Replying does not accept a request** — call this endpoint first. |
+
+There is no decline route: deleting the conversation ([`POST /2/chat/conversations/{id}/delete`](/x-api/chat/delete-a-chat-conversation)) declines the request. `GET /2/chat/message_requests` allows 75 requests per 15 minutes; to avoid skipped or repeated requests, don't accept or delete requests while paging, or re-poll from the first page.
 
 ---
 
