@@ -24,6 +24,7 @@ Access **Broadcasts** endpoints via `client.Broadcasts` (`BroadcastsClient`).
 | [`DeleteUserSourceAsync`](#deleteusersourceasync) | `DELETE /2/users/{id}/sources/{source_id}` | Standard | Delete a User's Stream Source |
 | [`GetBroadcastAsync`](#getbroadcastasync) | `GET /2/broadcasts/{id}` | Standard | Get a Broadcast |
 | [`GetBroadcastChatAsync`](#getbroadcastchatasync) | `GET /2/broadcasts/{id}/chat` | Paginated | Get Broadcast Chat History |
+| [`GetBroadcastCohostsAsync`](#getbroadcastcohostsasync) | `GET /2/broadcasts/{id}/cohosts` | Standard | Get Broadcast Co-hosts |
 | [`GetChatModeratorsAsync`](#getchatmoderatorsasync) | `GET /2/broadcasts/chat/moderators` | Standard | Get Chat Moderators |
 | [`GetChatMutedUsersAsync`](#getchatmutedusersasync) | `GET /2/broadcasts/chat/mutes` | Paginated | Get Muted Chat Users |
 | [`GetRegionAsync`](#getregionasync) | `GET /2/region` | Standard | Get the Ingest Region |
@@ -33,6 +34,7 @@ Access **Broadcasts** endpoints via `client.Broadcasts` (`BroadcastsClient`).
 | [`GetUserBroadcastAsync`](#getuserbroadcastasync) | `GET /2/users/{id}/broadcasts/{broadcast_id}` | Standard | Get a User's Broadcast |
 | [`GetUserSourceAsync`](#getusersourceasync) | `GET /2/users/{id}/sources/{source_id}` | Standard | Get a User's Stream Source |
 | [`GoLiveScheduledBroadcastAsync`](#golivescheduledbroadcastasync) | `POST /2/broadcasts/scheduled/{id}/live` | Standard | Go Live on a Scheduled Broadcast |
+| [`InviteBroadcastCohostAsync`](#invitebroadcastcohostasync) | `POST /2/broadcasts/{id}/cohosts` | Standard | Invite a Broadcast Co-host |
 | [`ListAsync`](#listasync) | `GET /2/broadcasts` | Paginated | List Broadcasts |
 | [`ListLiveCategoriesAsync`](#listlivecategoriesasync) | `GET /2/broadcasts/categories` | Standard | List Live Categories |
 | [`ListScheduledAsync`](#listscheduledasync) | `GET /2/broadcasts/scheduled` | Paginated | List Scheduled Broadcasts |
@@ -41,11 +43,13 @@ Access **Broadcasts** endpoints via `client.Broadcasts` (`BroadcastsClient`).
 | [`ListUserSourcesAsync`](#listusersourcesasync) | `GET /2/users/{id}/sources` | Standard | List a User's Stream Sources |
 | [`MuteBroadcastChatUserAsync`](#mutebroadcastchatuserasync) | `POST /2/broadcasts/{id}/chat/mutes` | Standard | Mute or Time Out a User in a Broadcast Chat |
 | [`MuteChatUserAsync`](#mutechatuserasync) | `POST /2/broadcasts/chat/mutes` | Standard | Mute or Time Out a User in Chat |
+| [`RemoveBroadcastCohostAsync`](#removebroadcastcohostasync) | `DELETE /2/broadcasts/{id}/cohosts/{user_id}` | Standard | Remove a Broadcast Co-host |
 | [`RemoveChatModeratorAsync`](#removechatmoderatorasync) | `DELETE /2/broadcasts/chat/moderators/{user_id}` | Standard | Remove a Chat Moderator |
 | [`SendBroadcastChatAsync`](#sendbroadcastchatasync) | `POST /2/broadcasts/{id}/chat` | Standard | Send a Chat Message to a Live Broadcast |
 | [`UnmuteBroadcastChatUserAsync`](#unmutebroadcastchatuserasync) | `DELETE /2/broadcasts/{id}/chat/mutes/{user_id}` | Standard | Unmute a User in a Broadcast Chat |
 | [`UnmuteChatUserAsync`](#unmutechatuserasync) | `DELETE /2/broadcasts/chat/mutes/{user_id}` | Standard | Unmute a User in Chat |
 | [`UpdateBroadcastAsync`](#updatebroadcastasync) | `PUT /2/broadcasts/{id}` | Standard | Update a Broadcast |
+| [`UpdateBroadcastCohostAsync`](#updatebroadcastcohostasync) | `PUT /2/broadcasts/{id}/cohosts/{user_id}` | Standard | Put a Broadcast Co-host On or Off Air |
 | [`UpdateBroadcastStateAsync`](#updatebroadcaststateasync) | `PUT /2/broadcasts/{id}/state` | Standard | End a Broadcast |
 | [`UpdateScheduledBroadcastAsync`](#updatescheduledbroadcastasync) | `PUT /2/broadcasts/scheduled/{id}` | Standard | Update a Scheduled Broadcast |
 | [`UpdateSourceAsync`](#updatesourceasync) | `PUT /2/sources/{id}` | Standard | Rename a Stream Source |
@@ -559,6 +563,45 @@ await foreach (var page in client.Broadcasts.GetBroadcastChatPages("189500000000
 
 ---
 
+## `GetBroadcastCohostsAsync`
+
+<Badge color="blue">GET</Badge> `/2/broadcasts/{id}/cohosts`
+
+**Get Broadcast Co-hosts**
+
+Returns the co-hosts of one of the authenticated user's broadcasts: the users invited to appear on it, whether each has accepted, and whether each is on air. Removed co-hosts are not listed. Look the users up with GET /2/users.
+
+```csharp
+using System;
+using Xdk;
+
+using var client = new XClient(new XClientOptions
+{
+    AccessToken = Environment.GetEnvironmentVariable("X_ACCESS_TOKEN"),
+});
+
+var response = await client.Broadcasts.GetBroadcastCohostsAsync("1895000000000000000");
+Console.WriteLine(response);
+```
+
+### Parameters
+
+<ResponseField name="id" type="string" required>
+  `id` (path parameter).
+</ResponseField>
+
+<Expandable title="Optional parameters (BroadcastsClient.GetBroadcastCohostsOptions — 1)">
+
+<ResponseField name="options.BroadcastCohostFields" type="List<string>">
+  A comma separated list of BroadcastCohost fields to display.
+</ResponseField>
+
+</Expandable>
+
+**Returns:** `Task<GetBroadcastCohostsResponse>`
+
+---
+
 ## `GetChatModeratorsAsync`
 
 <Badge color="blue">GET</Badge> `/2/broadcasts/chat/moderators`
@@ -874,6 +917,45 @@ Console.WriteLine(response);
 
 ---
 
+## `InviteBroadcastCohostAsync`
+
+<Badge color="green">POST</Badge> `/2/broadcasts/{id}/cohosts`
+
+**Invite a Broadcast Co-host**
+
+Invites a user to co-host one of the authenticated user's broadcasts, before it starts or while it is live. The user is notified and must accept before they can go on air. Only a user who follows the host can be invited. Inviting a user who is already invited changes nothing.
+
+```csharp
+using System;
+using Xdk;
+using Xdk.Models;
+
+using var client = new XClient(new XClientOptions
+{
+    AccessToken = Environment.GetEnvironmentVariable("X_ACCESS_TOKEN"),
+});
+
+var response = await client.Broadcasts.InviteBroadcastCohostAsync(
+    "1895000000000000000",
+    new InviteBroadcastCohostRequest { UserId = "2244994945" }
+);
+Console.WriteLine(response);
+```
+
+### Parameters
+
+<ResponseField name="id" type="string" required>
+  `id` (path parameter).
+</ResponseField>
+
+<ResponseField name="body" type="InviteBroadcastCohostRequest" required>
+  Request payload.
+</ResponseField>
+
+**Returns:** `Task<InviteBroadcastCohostResponse>`
+
+---
+
 ## `ListAsync`
 
 <Badge color="blue">GET</Badge> `/2/broadcasts` <Badge color="purple">Paginated</Badge>
@@ -1167,6 +1249,41 @@ Console.WriteLine(response);
 
 ---
 
+## `RemoveBroadcastCohostAsync`
+
+<Badge color="red">DELETE</Badge> `/2/broadcasts/{id}/cohosts/{user_id}`
+
+**Remove a Broadcast Co-host**
+
+Removes a co-host from one of the authenticated user's broadcasts and takes them off air. They must be invited and accept again before they can go back on air. Removing a user who is not a co-host changes nothing.
+
+```csharp
+using System;
+using Xdk;
+
+using var client = new XClient(new XClientOptions
+{
+    AccessToken = Environment.GetEnvironmentVariable("X_ACCESS_TOKEN"),
+});
+
+var response = await client.Broadcasts.RemoveBroadcastCohostAsync("2244994945", "1895000000000000000");
+Console.WriteLine(response);
+```
+
+### Parameters
+
+<ResponseField name="userId" type="string" required>
+  A 64-bit signed integer.
+</ResponseField>
+
+<ResponseField name="id" type="string" required>
+  `id` (path parameter).
+</ResponseField>
+
+**Returns:** `Task<RemoveBroadcastCohostResponse>`
+
+---
+
 ## `RemoveChatModeratorAsync`
 
 <Badge color="red">DELETE</Badge> `/2/broadcasts/chat/moderators/{user_id}`
@@ -1348,6 +1465,50 @@ Console.WriteLine(response);
 </ResponseField>
 
 **Returns:** `Task<UpdateBroadcastResponse>`
+
+---
+
+## `UpdateBroadcastCohostAsync`
+
+<Badge color="orange">PUT</Badge> `/2/broadcasts/{id}/cohosts/{user_id}`
+
+**Put a Broadcast Co-host On or Off Air**
+
+Puts a co-host of one of the authenticated user's broadcasts on air or takes them off air. Only a co-host who accepted their invite can go on air; otherwise the request is a 409 `conflict`. Before the broadcast starts, `on_air` sets whether the co-host goes on air when it starts. Returns the co-host's `on_air` after the change.
+
+```csharp
+using System;
+using Xdk;
+using Xdk.Models;
+
+using var client = new XClient(new XClientOptions
+{
+    AccessToken = Environment.GetEnvironmentVariable("X_ACCESS_TOKEN"),
+});
+
+var response = await client.Broadcasts.UpdateBroadcastCohostAsync(
+    "2244994945",
+    "1895000000000000000",
+    new UpdateBroadcastCohostRequest { OnAir = true }
+);
+Console.WriteLine(response);
+```
+
+### Parameters
+
+<ResponseField name="userId" type="string" required>
+  A 64-bit signed integer.
+</ResponseField>
+
+<ResponseField name="id" type="string" required>
+  `id` (path parameter).
+</ResponseField>
+
+<ResponseField name="body" type="UpdateBroadcastCohostRequest" required>
+  Request payload.
+</ResponseField>
+
+**Returns:** `Task<UpdateBroadcastCohostResponse>`
 
 ---
 
