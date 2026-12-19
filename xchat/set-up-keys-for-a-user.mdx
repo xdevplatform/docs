@@ -1,0 +1,396 @@
+---
+title: "Set up X Chat keys and a PIN for a user who has none"
+sidebarTitle: Set up keys for a user
+description: "Step-by-step guide for apps that act for a user: check that the account has no X Chat keys, register a key pair, set up the PIN, store the private key safely, and hand the PIN to the user."
+keywords: ["X Chat key registration", "register public key", "X Chat PIN", "xchat-setup-required", "generateKeypairs", "secure key backup", "Juicebox", "connected apps", "POST /2/users/{id}/public_keys"]
+---
+
+An account can send and receive X Chat messages only after it has X Chat keys. If a user who authorized your app has never opened X Chat, the account has no keys, and sends for that user fail with HTTP `400 xchat-setup-required`.
+
+There are two ways to fix that:
+
+- **The user sets up X Chat.** They open X Chat once in an official X app and create a PIN. Your app never handles a key or a PIN. Prefer this when you can reach the user.
+- **Your app sets up X Chat for the user.** While the account has no keys, your app registers a key pair for it and stores the private key in secure key backup under a PIN. This page describes that path.
+
+<Warning>
+Use this path only for an account that has **no** X Chat keys. `POST /2/users/{id}/public_keys` does not refuse an account that already has keys: it adds a new key version, which replaces the account's X Chat identity and makes messages encrypted under the old keys unreadable. The check in step 1 is the only thing that prevents this.
+</Warning>
+
+---
+
+## Before you start
+
+You need:
+
+- **A user access token for the account.** App-only tokens are not accepted.
+  - OAuth 2.0: the scopes `dm.read`, `dm.write`, `tweet.read`, and `users.read`. Reading the keys needs `dm.read`, and registering a key needs `dm.write`.
+  - OAuth 1.0a: an app with the **"Read, Write and Direct Messages"** permission.
+- **The user's ID.** Get it from `GET /2/users/me` with the same token. The key is registered for the user who authorized the token, so always use that user's ID in the path.
+- **A Chat XDK server binding:** `@xdevplatform/chat-xdk-server` for Node, or the Python, Go, Rust, C#, Java, Ruby, or PHP package. In Node, also install `juicebox-sdk`, which secure key backup uses. The browser package `@xdevplatform/chat-xdk` can't export private keys, so it can't follow step 3.
+- **A secret store** for the private key, such as a secret manager or HSM.
+
+Run the steps on your server, in order. Run steps 3 to 5 together, without waiting between them: after step 4 the account has a key, and until step 5 finishes the user can't unlock it in the X apps.
+
+---
+
+## Step 1: Check that the user has no keys
+
+Call `GET /2/users/{id}/public_keys` with the user's token, right before you register.
+
+- **A successful response with no keys** means the account has not set up X Chat. Continue.
+- **A response with one or more keys** means the account already uses X Chat. Stop, and don't register a key. Work with the account through [connected apps](/xchat/chat-xdk/connected-apps).
+- **An error** tells you nothing about the keys. Run the check again later. Don't treat an error as "no keys".
+
+<Tabs>
+  <Tab title="TypeScript">
+    ```typescript
+    const API = "https://api.x.com/2";
+    const headers = {
+      Authorization: `Bearer ${userAccessToken}`,
+      "Content-Type": "application/json",
+    };
+
+    async function getPublicKeys(userId: string) {
+      const res = await fetch(`${API}/users/${userId}/public_keys`, { headers });
+      if (!res.ok) throw new Error(`Key check failed with HTTP ${res.status}`);
+      return (await res.json()).data ?? [];
+    }
+
+    if ((await getPublicKeys(userId)).length > 0) {
+      throw new Error("The account already has X Chat keys. Don't register a key.");
+    }
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    import requests
+
+    API = "https://api.x.com/2"
+    headers = {"Authorization": f"Bearer {user_access_token}"}
+
+    def get_public_keys(user_id: str) -> list[dict]:
+        resp = requests.get(f"{API}/users/{user_id}/public_keys", headers=headers, timeout=30)
+        resp.raise_for_status()
+        return resp.json().get("data") or []
+
+    if get_public_keys(user_id):
+        raise RuntimeError("The account already has X Chat keys. Don't register a key.")
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Step 2: Choose the PIN and check it
+
+The PIN protects the private key in secure key backup. It becomes the user's X Chat PIN, so the user must know it. Either let the user choose it in your setup flow, or generate it and show it to the user once.
+
+- **Use a 4-digit PIN.** The X apps ask for a 4-digit PIN, so the user can enter it there later.
+- **Check the PIN before you register the key.** `setup` rejects a PIN that is shorter than 4 characters, that repeats one character (`0000`), or that is a run of digits counting up or down (`1234`, `4321`). `setup` can only run after the key is registered, so a PIN it rejects would leave the account with a key that has no backup.
+- **Hold the PIN in memory only.** Don't log it, don't write it to a database, and don't send it to another service.
+
+<Tabs>
+  <Tab title="TypeScript">
+    ```typescript
+    function isAcceptablePin(pin: string): boolean {
+      if (!/^\d{4}$/.test(pin)) return false;
+      const digits = [...pin].map(Number);
+      const allSame = digits.every((d) => d === digits[0]);
+      const countsUp = digits.every((d, i) => i === 0 || d === digits[i - 1] + 1);
+      const countsDown = digits.every((d, i) => i === 0 || d === digits[i - 1] - 1);
+      return !allSame && !countsUp && !countsDown;
+    }
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    def is_acceptable_pin(pin: str) -> bool:
+        if len(pin) != 4 or not (pin.isascii() and pin.isdigit()):
+            return False
+        digits = [int(c) for c in pin]
+        all_same = len(set(digits)) == 1
+        counts_up = all(b == a + 1 for a, b in zip(digits, digits[1:]))
+        counts_down = all(b == a - 1 for a, b in zip(digits, digits[1:]))
+        return not (all_same or counts_up or counts_down)
+    ```
+  </Tab>
+</Tabs>
+
+This is the only time your app handles a PIN for a user's account. Never ask a user for the PIN of an account that already has keys. See [Never ask users for their private keys or PINs](/xchat/handling-private-keys#never-ask-users-for-their-private-keys-or-pins).
+
+---
+
+## Step 3: Generate a key pair and save the private key
+
+Create a `Chat` instance and call `generateKeypairs`. It creates the identity and signing key pairs in memory and returns the registration payload for step 4.
+
+Before you send anything, call `exportKeys` and save the result in your secret store, together with the request body. If a later step fails, this saved copy is the only way to finish the setup without registering a second key.
+
+<Tabs>
+  <Tab title="TypeScript">
+    ```typescript
+    import { createChat } from "@xdevplatform/chat-xdk-server";
+
+    // Secure key backup asks this callback for a token per realm.
+    // Step 5 fills the map from the registration response.
+    const realmTokens = new Map<string, string>();
+    const chat = await createChat({
+      getAuthToken: async (realmId) => realmTokens.get(String(realmId).toLowerCase()) ?? "",
+    });
+
+    const { publicKey } = chat.generateKeypairs();
+    const body = {
+      public_key: {
+        public_key: publicKey.publicKey,
+        signing_public_key: publicKey.signingPublicKey,
+        identity_public_key_signature: publicKey.identityPublicKeySignature,
+        signing_public_key_signature: publicKey.signingPublicKeySignature,
+        registration_method: publicKey.registrationMethod,
+      },
+    };
+
+    const keys = chat.exportKeys(); // unencrypted private keys
+    await secretStore.put(`xchat-setup/${userId}`, { keys, body });
+    keys.fill(0);
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    from chat_xdk import Chat
+
+    chat = Chat()
+    public_key = chat.generate_keypairs().public_key
+    body = {
+        "public_key": {
+            "public_key": public_key.public_key,
+            "signing_public_key": public_key.signing_public_key,
+            "identity_public_key_signature": public_key.identity_public_key_signature,
+            "signing_public_key_signature": public_key.signing_public_key_signature,
+            "registration_method": public_key.registration_method,
+        }
+    }
+
+    keys = chat.export_keys()  # unencrypted private keys, as a bytearray
+    secret_store.put(f"xchat-setup/{user_id}", {"keys": bytes(keys), "body": body})
+    keys[:] = b"\x00" * len(keys)
+    ```
+  </Tab>
+</Tabs>
+
+Send the payload values as `generateKeypairs` returned them. The signatures cover the keys, so a changed value makes the request fail.
+
+---
+
+## Step 4: Register the public key
+
+Send the body to [`POST /2/users/{id}/public_keys`](/x-api/chat/add-public-key) with the user's token and the user's ID.
+
+<Tabs>
+  <Tab title="TypeScript">
+    ```typescript
+    const res = await fetch(`${API}/users/${userId}/public_keys`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      // See "Handle errors". Don't generate a new key pair and don't retry in a loop.
+      throw new Error(`Key registration failed with HTTP ${res.status}`);
+    }
+
+    const { data } = await res.json();
+    const publicKeyVersion = String(data.public_key_version);
+    const juiceboxConfig = data.juicebox_config;
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    resp = requests.post(
+        f"{API}/users/{user_id}/public_keys", headers=headers, json=body, timeout=30
+    )
+    if not resp.ok:
+        # See "Handle errors". Don't generate a new key pair and don't retry in a loop.
+        raise RuntimeError(f"Key registration failed with HTTP {resp.status_code}")
+
+    data = resp.json()["data"]
+    public_key_version = str(data["public_key_version"])
+    juicebox_config = data["juicebox_config"]
+    ```
+  </Tab>
+</Tabs>
+
+A successful response returns two fields in `data`:
+
+| Field | What it is | What to do with it |
+|:------|:-----------|:-------------------|
+| `public_key_version` | The version X gave the new key. | Save it next to the private key in your secret store. |
+| `juicebox_config` | The secure key backup configuration for the account, with short-lived access tokens. | Pass it to the Chat XDK in step 5. Don't store it: `GET /2/users/{id}/public_keys` returns a fresh one. |
+
+A shortened example:
+
+```json
+{
+  "data": {
+    "public_key_version": "1700000000000",
+    "juicebox_config": {
+      "key_store_token_map_json": "...",
+      "max_guess_count": 20,
+      "token_map": [{ "key": "...", "value": { "address": "...", "public_key": "...", "token": "..." } }]
+    }
+  }
+}
+```
+
+Registration is rate limited for each account, and for the platform as a whole. Register once for each account, never once for each session or request.
+
+---
+
+## Step 5: Set up the PIN
+
+Give the Chat XDK the `juicebox_config` from step 4, then call `setup` with the PIN. `setup` stores the private key in secure key backup under that PIN. From then on, the user can unlock X Chat with the PIN in the X apps.
+
+<Tabs>
+  <Tab title="TypeScript">
+    ```typescript
+    function loadRealmTokens(config: any) {
+      realmTokens.clear();
+      for (const entry of config.token_map ?? []) {
+        realmTokens.set(String(entry.key).toLowerCase(), entry.value.token);
+      }
+    }
+
+    loadRealmTokens(juiceboxConfig);
+    chat.updateConfig(JSON.stringify(juiceboxConfig));
+
+    const pinBytes = new TextEncoder().encode(pin);
+    await chat.setup(pinBytes);
+    pinBytes.fill(0);
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    import json
+
+    chat.update_config(json.dumps(juicebox_config))
+
+    pin_bytes = bytearray(pin, "utf-8")
+    chat.setup(pin_bytes)
+    pin_bytes[:] = b"\x00" * len(pin_bytes)
+    ```
+  </Tab>
+</Tabs>
+
+Pass the `juicebox_config` object unchanged. In JavaScript and TypeScript, the access tokens come from your `getAuthToken` callback, so load them from `token_map` as shown. The other bindings read them from the configuration.
+
+Then confirm the result with `GET /2/users/{id}/public_keys`:
+
+- The response has one key, and its `public_key_version` is the version from step 4.
+- `matchesRegisteredKey` returns `true` for that key's `public_key`.
+- Your app is listed in `connected_apps`, if you use [connected apps](/xchat/chat-xdk/connected-apps).
+
+---
+
+## Step 6: Store the private key safely
+
+The bytes from `exportKeys` are the account's private keys, unencrypted. Anyone who holds them can read the account's encrypted messages and sign messages as the account.
+
+- Keep them only in a secret manager or HSM, with access limited to the setup service and with audited reads. Store them under the user's ID and `public_key_version`.
+- Never write them to logs, error reports, databases, source control, or local disk.
+- Overwrite your in-memory copy with zeros after you store it.
+- **Delete the stored copy when step 5 is confirmed.** After `setup` succeeds, the key is in secure key backup and the user can recover it with the PIN. A [connected app](/xchat/chat-xdk/connected-apps) reads and sends with the app owner's keys and the user's OAuth token, so it doesn't need the user's private key.
+- Delete the PIN from memory at the same time. Your app doesn't need it again.
+
+After you delete your copy, the user is the only one who can load the account's private key. That is the state to aim for. For the full set of rules, see [Handling private keys](/xchat/handling-private-keys).
+
+---
+
+## Step 7: Tell the user about the PIN
+
+The user now has an X Chat PIN that they may not have chosen and may not expect. Tell them, in your product, at the time of setup:
+
+- **You set up X Chat for their account**, and this PIN is their X Chat PIN.
+- **X asks for the PIN** when they open X Chat in an X app, for example on a new device.
+- **The PIN is secret.** Your team will never ask for it, and they should not share it with anyone.
+- **Wrong guesses are limited.** After too many wrong PINs, the keys can't be recovered.
+- **A forgotten PIN can't be looked up or reset by you.** The user has to run **Reset Chat** in the X app, and messages encrypted before the reset can no longer be read.
+- **They can change the PIN in the X app.** Recommend this if your app generated the PIN. A PIN change doesn't affect your connected app.
+
+If your app generated the PIN, show it once on a screen only the user can see. Don't send it by email or in a message, and don't keep a copy.
+
+---
+
+## Handle errors
+
+Two rules cover most cases:
+
+- **Never generate a second key pair for the same account.** Each successful registration adds a key version. Finish the setup with the key pair you saved in step 3.
+- **Never retry in a loop.** Registration is rate limited, and secure key backup has its own rate limits.
+
+| Step | What you see | What it means | What to do |
+|:-----|:-------------|:--------------|:-----------|
+| 1 | `GET` returns an error | The key state is unknown. | Run the check again later. Don't register. |
+| 1 | `GET` returns keys | The account already uses X Chat. | Stop. Use [connected apps](/xchat/chat-xdk/connected-apps). |
+| 2, 5 | Chat XDK error `InvalidInput` from `setup` | The PIN is too weak. | Choose another PIN. Check the PIN before step 4, as in step 2. |
+| 4 | HTTP `400` | The body is not valid, a signature doesn't match its key, or the account can't register a key. | Send the payload from `generateKeypairs` unchanged, inside a `public_key` object. Don't retry the same request. |
+| 4 | HTTP `401` | The user's token is missing, expired, or revoked. | Get a valid token, run step 1 again, then send the same body. |
+| 4 | HTTP `403` | The token can't register a key for this account. The detail can be `You are not authorized to add a public key for this user.` | Check that the token is the user's own, that it has `dm.write`, and that the ID is that user's ID. |
+| 4 | HTTP `429` | A registration limit was hit. No key was registered. | Stop. Try later with the same saved body, after you run step 1 again. |
+| 4 | Timeout or HTTP `5xx` | The key may or may not be registered. | Call `GET /2/users/{id}/public_keys`. If it returns your key (`matchesRegisteredKey` is `true`), take `public_key_version` and `juicebox_config` from that record and continue with step 5. If it returns no keys, send the same body again. |
+| 5 | Chat XDK error `InvalidState` from `setup` | The instance has no backup configuration. | Call `updateConfig` with `juicebox_config` first. |
+| 5 | Chat XDK error `Juicebox`, or a network error | The key is registered, but it isn't in secure key backup yet. | Finish step 5 with the saved private key, as shown below. Don't register again. |
+
+### Finish step 5 after a failure
+
+If `setup` fails after the key is registered, or your process stops between steps 4 and 5, the account has a key that the user can't unlock yet. Load the private key you saved in step 3, get a fresh `juicebox_config`, and run `setup` again. Wait a few seconds between attempts, and stop after a few.
+
+<Tabs>
+  <Tab title="TypeScript">
+    ```typescript
+    const saved = await secretStore.get(`xchat-setup/${userId}`);
+    const [record] = await getPublicKeys(userId);
+
+    const chat = await createChat({
+      getAuthToken: async (realmId) => realmTokens.get(String(realmId).toLowerCase()) ?? "",
+    });
+    chat.importKeys({ keys: saved.keys, signingKeyVersion: String(record.public_key_version) });
+    if (!chat.matchesRegisteredKey(record.public_key)) {
+      throw new Error("The saved private key doesn't match the registered key.");
+    }
+
+    loadRealmTokens(record.juicebox_config);
+    chat.updateConfig(JSON.stringify(record.juicebox_config));
+    await chat.setup(pinBytes);
+    pinBytes.fill(0);
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    from chat_xdk import Chat, ImportKeysParams
+
+    saved = secret_store.get(f"xchat-setup/{user_id}")
+    record = get_public_keys(user_id)[0]
+
+    chat = Chat(json.dumps(record["juicebox_config"]))
+    chat.import_keys(
+        ImportKeysParams(saved["keys"], signing_key_version=str(record["public_key_version"]))
+    )
+    if not chat.matches_registered_key(record["public_key"]):
+        raise RuntimeError("The saved private key doesn't match the registered key.")
+
+    chat.setup(pin_bytes)
+    pin_bytes[:] = b"\x00" * len(pin_bytes)
+    ```
+  </Tab>
+</Tabs>
+
+If you no longer have the PIN, ask the user for a new one in your setup flow, check it as in step 2, and use it here. This works only while you still hold the saved private key, so keep that copy until step 5 is confirmed.
+
+---
+
+## Related reading
+
+- [Handling private keys](/xchat/handling-private-keys) for the rules on keys and PINs.
+- [Connected apps](/xchat/chat-xdk/connected-apps) to read and send for the user after setup.
+- [Setup and identity](/xchat/chat-xdk/setup-and-identity) for `generateKeypairs`, key blobs, and secure key backup in every binding.
+- [What if a user hasn't set up X Chat keys?](/xchat/migrate-from-legacy-dms/faq#what-if-a-user-hasnt-set-up-x-chat-keys) for what senders see until the account has keys.
+- [Troubleshooting](/xchat/troubleshooting) for other key and PIN errors.
