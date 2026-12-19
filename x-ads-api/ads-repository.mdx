@@ -1,0 +1,132 @@
+---
+title: Ads Repository API
+sidebarTitle: Overview
+description: Search X's public repository of ads. Free with an app-only Bearer token.
+keywords: ["ads repository", "ad repository", "ads library", "ad transparency", "Digital Services Act", "DSA", "paid partnerships", "statement of reasons", "X Ads API"]
+---
+
+## Quick links
+
+- [Full API Reference](/x-ads-api/ads-repository/reference): Search, single record, and advertiser suggestion endpoints
+- [Record object](/x-ads-api/ads-repository/reference#record-object): Every field a record returns
+- [Ads repository website](https://ads.x.com/ads-repository): The same records in a browser
+
+## Overview
+
+The API returns the same records as the [ads repository website](https://ads.x.com/ads-repository). Each record is one ad or one commercial communication post, with who ran it, the post, where and when it was shown, its reach, and its targeting.
+
+* **Base URL:** `https://ads-api.x.com`
+* **Authentication:** OAuth 2.0 App-Only (Bearer token)
+* **Cost:** Free
+* **Format:** JSON, `GET` requests only
+* **Data freshness:** Refreshed daily
+
+### Who can use it
+
+Anyone with an [X Developer Platform](https://console.x.com) account. Create an app in the Developer Console to get a Bearer token. You don't need an ads account, a payment method, or Ads API access.
+
+### Record types
+
+| `recordType` | What it is |
+| :--- | :--- |
+| `AD` | An ad run through X Ads. The record names the advertiser and the payer, and lists the targeting parameters the ad used. |
+| `PAID_PARTNERSHIP` | An organic post that its author labelled as a paid partnership. The record names the creator and includes the post's engagement. Partnerships have no advertiser, payer, or targeting. |
+
+A post that ran as an ad and was also labelled as a paid partnership appears once, as an `AD` record.
+
+### Removed ads
+
+When X removes an ad for violating its ads policies, the record keeps the ad's ID, dates, impressions, reach, and per-country delivery, and adds an `enforcement` object with a statement of reasons. The advertiser, payer, post, and targeting are left out. Text and advertiser searches never match removed ads.
+
+### Retention
+
+Each record stays in the repository for one year after the ad was last shown. The `retainUntil` field gives the date.
+
+---
+
+## Quickstart
+
+<Steps>
+  <Step title="Get a Bearer token">
+    In the [X Developer Console](https://console.x.com), create or reuse an app and copy its **Bearer Token** from **Keys and tokens**. See [OAuth 2.0 App-Only](/fundamentals/authentication/oauth-2-0/application-only) for details.
+
+    ```bash
+    export BEARER_TOKEN="YOUR_BEARER_TOKEN"
+    ```
+  </Step>
+
+  <Step title="Search the repository">
+    Find active ads shown in France and Germany that mention "electric":
+
+    ```bash
+    curl "https://ads-api.x.com/12/ads_repository/search?q=electric&countries=FR,DE&status=active" \
+      -H "Authorization: Bearer $BEARER_TOKEN"
+    ```
+  </Step>
+
+  <Step title="Fetch one record">
+    Use an `adId` from the search results:
+
+    ```bash
+    curl "https://ads-api.x.com/12/ads_repository/ads/1869412345678901234" \
+      -H "Authorization: Bearer $BEARER_TOKEN"
+    ```
+  </Step>
+</Steps>
+
+---
+
+## Endpoints
+
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `GET` | [`/12/ads_repository/search`](/x-ads-api/ads-repository/reference#search) | Search ads and paid partnership posts, 12 records per page |
+| `GET` | [`/12/ads_repository/ads/:id`](/x-ads-api/ads-repository/reference#get-a-record) | Get one record by ad ID or paid partnership post ID |
+| `GET` | [`/12/ads_repository/advertisers`](/x-ads-api/ads-repository/reference#suggest-advertisers) | Suggest up to 8 advertisers that match a name or @handle |
+
+---
+
+## Rate limits
+
+Each endpoint allows **300 requests per 15-minute window, per app**. Every response carries the standard rate limit headers:
+
+| Header | Description |
+| :--- | :--- |
+| `x-rate-limit-limit` | Requests allowed in the current window |
+| `x-rate-limit-remaining` | Requests left in the current window |
+| `x-rate-limit-reset` | Time the window resets, in UTC epoch seconds |
+
+When you exceed the limit, the API returns HTTP `429`. Wait until `x-rate-limit-reset` before you send more requests.
+
+A short-term burst cap also applies, so many requests in a few seconds can return `429` before the 15-minute limit is used up. Space out your requests.
+
+If the service is busy or a query runs too long, the API returns HTTP `503` with `Retry-After: 5`. See [Errors](#errors).
+
+---
+
+## Errors
+
+Most errors return a JSON body with an `error` message. Authentication errors use the standard X API shape, `{"errors": [{"message": ..., "code": ...}]}`.
+
+| Status | Body | Cause |
+| :--- | :--- | :--- |
+| `400` | `{"error": "unknown parameter: <name>"}` | The endpoint does not accept that query parameter. See each endpoint's parameters in the [API Reference](/x-ads-api/ads-repository/reference). There is no `limit` parameter; pages are always 12 records. |
+| `400` | `{"error": "<param> must be an integer"}` | `reachMin`, `reachMax`, or `page` is not an integer. |
+| `400` | `{"error": "<param> is out of range"}` | An integer parameter is too large or too small. |
+| `400` | `{"error": "<param> must be a date (YYYY-MM-DD)"}` | `from` or `to` is not a valid `YYYY-MM-DD` date. |
+| `400` | `{"error": "..."}` | A parameter has a value that is not allowed. The message names the allowed values. |
+| `400` | `{"errors":[{"message":"Bad Authentication data","code":215}]}` | The request has no `Authorization` header. |
+| `401` | `{"errors":[{"message":"Invalid or expired token","code":89}]}` | The Bearer token is invalid or expired. |
+| `404` | `{"error": "not found"}` | No record has that ID. |
+| `429` | | The app went over the rate limit or the burst cap. |
+| `500` | `{"error": "internal error"}` | An unexpected error. |
+| `503` | `{"error": "query timed out"}` | The query ran too long. Retry after `Retry-After` seconds. If it keeps timing out, narrow the search with `countries`, `from`, and `to`. |
+| `503` | `{"error": "service busy"}` | The service is busy. Retry after `Retry-After` seconds. |
+
+---
+
+## Best practices
+
+* **Narrow large searches.** A search returns at most 200 pages (2,400 records). For larger result sets, split the query by `countries` or by `from` and `to` date ranges.
+* **Sync once a day.** The data refreshes daily.
+* **Treat reach as a range.** Reach is a band, not an exact count. See [Reach bands](/x-ads-api/ads-repository/reference#reach-bands).
