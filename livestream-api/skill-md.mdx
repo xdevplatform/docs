@@ -1,7 +1,7 @@
 ---
 title: Livestream API SKILL.md
 sidebarTitle: SKILL.md
-description: "A SKILL.md for AI agents building on the X Livestream API: stream sources, one-call go-live, broadcasts, scheduled broadcasts, live chat, errors, and the migration steps off the deprecated /2/users/:id routes."
+description: "A SKILL.md for AI agents building on the X Livestream API: stream sources, one-call go-live, broadcasts, scheduled broadcasts, co-hosts, live chat, errors, and the migration steps off the deprecated /2/users/:id routes."
 keywords: ["SKILL.md", "agent skills", "AI agent", "Livestream API", "migration", "stream sources", "go live", "agentskills.io"]
 ---
 
@@ -12,9 +12,9 @@ To use it, save the block below as `SKILL.md` in a folder your agent loads skill
 ````markdown SKILL.md
 ---
 name: x-livestream-api
-description: Use when building or migrating an integration with the X Livestream API (https://api.x.com/2): creating and managing RTMP/RTMPS stream sources, going live in one call, ending or deleting broadcasts, scheduling broadcasts, reading and moderating live chat, handling its errors, or moving off the deprecated /2/users/:id/sources and /2/users/:id/broadcasts routes before their January 1, 2027 end of life.
+description: Use when building or migrating an integration with the X Livestream API (https://api.x.com/2): creating and managing RTMP/RTMPS stream sources, going live in one call, ending or deleting broadcasts, scheduling broadcasts, inviting co-hosts and putting them on or off air, reading and moderating live chat, handling its errors, or moving off the deprecated /2/users/:id/sources and /2/users/:id/broadcasts routes before their January 1, 2027 end of life.
 metadata:
-  version: "1.5"
+  version: "1.6"
 ---
 
 # X Livestream API
@@ -29,6 +29,7 @@ The Livestream API lets an app go live on X for a user. A **stream source** is a
 - Getting a source's stream key to configure an encoder (OBS, ffmpeg, a hosted encoder)
 - Going live on a source, updating a broadcast's title, chat option or live category, ending a broadcast, deleting it, or listing a user's broadcasts
 - Scheduling broadcasts ahead of time
+- Inviting co-hosts to a broadcast, and putting them on or off air
 - Reading, sending or moderating live chat
 - Migrating code that calls `/2/users/:id/sources*` or `/2/users/:id/broadcasts*`
 
@@ -98,6 +99,29 @@ Go live behavior:
 - Schedule errors are `400`, and the message starts with the reason: `start_in_past`, `invalid_period`, `schedule_conflict`, `not_found`.
 - Recurrence is retired: `recurrence` and `roll_forward=true` return `400`, and `telecast_id` is ignored. Schedule each occurrence separately.
 
+### Co-hosts
+
+A co-host is a user the host invites to appear on a broadcast. `:id` is the broadcast id and `:user_id` the co-host's numeric user id.
+
+| Action | Route | Notes |
+|:-------|:------|:------|
+| List | `GET /2/broadcasts/:id/cohosts` | `{"data": [{"user_id", "state", "on_air"}], "meta": {"result_count"}}`. `state` is `invited` or `accepted`. No paging. Needs only `broadcast.read`. 450 requests per user per 15 minutes. |
+| Invite | `POST /2/broadcasts/:id/cohosts` | Body `{"user_id": "<id>"}`, one user per request. Returns `{"data": {"invited": true}}`. 25 requests per user per 15 minutes. |
+| On or off air | `PUT /2/broadcasts/:id/cohosts/:user_id` | Body `{"on_air": true}` or `{"on_air": false}`. Returns `{"data": {"on_air"}}`, the value after the change. 300 requests per user per 15 minutes. |
+| Remove | `DELETE /2/broadcasts/:id/cohosts/:user_id` | Withdraws the invite and takes the co-host off air. Returns `{"data": {"deleted": true}}`. 100 requests per user per 15 minutes. |
+
+Co-host behavior:
+- Putting a co-host on air doesn't change the video, which still comes from the host's encoder. It tells X the co-host is appearing in the broadcast, and X shows them as live on it.
+- Co-hosts can be managed before the broadcast starts and while it is live, not after it ends (`409`). Before it starts, `on_air` sets whether the co-host goes on air when it starts.
+- The invited user must follow the host, and accepts the invite on X. There is no route to accept for them: poll the list until `state` is `accepted`.
+- Only an `accepted` co-host can go on air. `on_air: true` for anyone else returns `409`.
+- Each new invite notifies the user. Inviting a user who is already invited changes nothing and doesn't notify them again. Don't invite in a loop.
+- A user who declined reads as `invited`. A removed co-host isn't listed, and must be invited and accept again.
+- The list returns user ids only. Look users up with `GET /2/users`.
+- An unknown broadcast on the list route is `200` with an `errors` array and no `data`; on the other routes it is `404`.
+- `403` on invite: co-hosting isn't enabled for the host's account, the user doesn't follow the host, or the user's account can't co-host. Don't retry.
+- Every co-host request is safe to repeat.
+
 ### Live chat
 
 - History: `GET /2/broadcasts/:id/chat`. Send: `POST /2/broadcasts/:id/chat`. Remove a message: `DELETE /2/broadcasts/:id/chat/:message_id`.
@@ -122,7 +146,7 @@ Errors use the X API problem format (`type`, `title`, `detail`, `status`).
 | `401` | `about:blank` | Missing or invalid user token. |
 | `403` | `about:blank` or `missing-scopes` | Account not eligible to go live, broadcast moderated, or missing `broadcast.read`/`broadcast.write`. |
 | `404` | `resource-not-found` | Unknown id, or a source or broadcast that belongs to another user (same response, by design). |
-| `409` | `conflict` | Go live only: the source can't take video before its encoder connects (retry once video flows), or another broadcast is live on it (the `detail` names it; end it first). |
+| `409` | `conflict` | Go live: the source can't take video before its encoder connects (retry once video flows), or another broadcast is live on it (the `detail` names it; end it first). Update: the broadcast can't be edited. Co-hosts: the broadcast has ended, or the user hasn't accepted their invite. |
 | `429` | Too Many Requests | Rate limited. Wait for `x-rate-limit-reset`. |
 | `503` | `about:blank` | Temporary. Retry with backoff. |
 
