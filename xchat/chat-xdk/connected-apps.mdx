@@ -5,7 +5,7 @@ description: "Participate in a user's 1:1 X Chat conversations using the app own
 keywords: ["connected apps", "clientAppId", "skippedConnectedApps", "senderId", "connected_app_conversation_keys", "Chat XDK", "v0.8.0", "v0.8.1"]
 ---
 
-A **connected app** lets your platform read, start, and send X Chat conversations for a user without ever asking the user for their private keys or encryption PIN. Connected apps (added in Chat XDK **v0.8.0**, with non-self 1:1 key creation/rotation in **v0.8.1** and signed 1:1 actions, `prepareConversationDelete`, and group sends/actions in **v0.8.2**) are the recommended default for any third-party app acting on behalf of a user.
+A **connected app** lets your platform read, start, and send X Chat conversations for a user without ever asking the user for their private keys or encryption PIN. Connected apps (added in Chat XDK **v0.8.0**, with non-self 1:1 key creation/rotation in **v0.8.1** and signed 1:1 actions and `prepareConversationDelete` in **v0.8.2**) are the recommended default for any third-party app acting on behalf of a user.
 
 ---
 
@@ -18,13 +18,12 @@ A **connected app** lets your platform read, start, and send X Chat conversation
 5. Your app decrypts the user's 1:1 messages with the app owner's identity key and signs outbound 1:1 key changes and messages as the connected app, posting them to the X API with the user's OAuth token.
 6. If the user revokes OAuth access, X removes your app from `connected_apps` and stops your API tokens. The user never shared their root private keys or PIN.
 
-Connected apps support **non-self 1:1** encrypted conversations and **group** conversations (`g…`). Self-DMs and unencrypted messages never include connected apps.
+Connected apps are **1:1 only right now**: they work with **non-self 1:1** encrypted conversations. Group chat support for connected apps is coming as a fast follow. Self-DMs and unencrypted messages never include connected apps.
 
-- For **non-self 1:1 conversations**, the SDK infers `senderId` from the two participants' public keys (pass `senderId` only when both participants authorize your app).
-- For **group conversations (`g…`)**, pass `senderId` explicitly on sends and actions so the SDK knows which connected user to act on behalf of (validated against that user's `connected_apps` and never equal to the app owner). Group key-change calls (`prepareGroupCreate`, `prepareGroupMembersChange`, `prepareGroupMembersRemove`, `prepareConversationKeyChange`) infer `senderId` when a single member authorizes the app, or accept `senderId` explicitly when multiple members do.
+For non-self 1:1 conversations, the SDK infers `senderId` from the two participants' public keys (pass `senderId` only when both participants authorize your app).
 
 <Note>
-**Current X API limits for connected apps in groups:** the SDK signs all group sends, actions, and key changes uniformly, but the X API currently rejects connected-app group archive and unarchive (`400 Invalid action signature`), connected-app group message deletes with `deleteForAll: true` (delete-for-self in groups and both delete modes and archive/unarchive in non-self 1:1s work), and does not yet support connected-app group key creation, key rotation, or member add/remove (group key changes also omit `connected_app_conversation_keys`). Use a direct-account session without `clientAppId` for those operations until the X API enables them.
+**Group chats are not supported for connected apps yet.** Group conversation keys don't include a copy for connected apps (group key changes omit `connected_app_conversation_keys`), so a connected app can't read group chats. The X API also doesn't yet support connected-app group key creation, key rotation, or member add/remove, and it rejects connected-app group archive and unarchive (`400 Invalid action signature`) and group message deletes with `deleteForAll: true`. Chat XDK **v0.8.2** already signs group (`g…`) sends and actions in connected-app mode when you pass `senderId`, ahead of that support, so don't build group flows on connected apps yet. For group chats, use a direct-account session without `clientAppId`.
 </Note>
 
 <Note>
@@ -197,7 +196,7 @@ Connected-app mode applies to the **entire `Chat` session**. If the app owner al
 
 ## How sender inference and `senderId` work
 
-When you start or rotate a 1:1 conversation, recover from a send failure, send a message, or prepare a signed 1:1 action in connected-app mode, you pass the 1:1 conversation pair (`peerId:connectedUserId` or `peerId-connectedUserId`). Do not pass a bare single user ID without `senderId` because the SDK needs both participant IDs to inspect their public-key records. For group (`g…`) sends and actions, pass `senderId` explicitly so the SDK knows which connected user to act on behalf of.
+When you start or rotate a 1:1 conversation, recover from a send failure, send a message, or prepare a signed 1:1 action in connected-app mode, you pass the 1:1 conversation pair (`peerId:connectedUserId` or `peerId-connectedUserId`). Do not pass a bare single user ID without `senderId` because the SDK needs both participant IDs to inspect their public-key records.
 
 The SDK determines who the action is performed as using these rules:
 
@@ -211,7 +210,7 @@ In connected-app mode, the SDK never falls back to sending as the app owner.
 
 ### Sync vs async in connected-app mode
 
-- **JavaScript, TypeScript, and C# (.NET):** Use the `*Async` methods (`prepareConversationKeyChangeAsync`, `recoverSendAsync`, `encryptMessageAsync`, `encryptReplyAsync`, `encryptForwardAsync`, `encryptAddReactionAsync`, `encryptRemoveReactionAsync`, `encryptEditAsync`, `prepareMarkConversationReadAsync`, `prepareMessageDeleteAsync`, `prepareConversationArchiveAsync`, `prepareConversationDeleteAsync`, `prepareMessageTtlChangeAsync`, `prepareMessageTtlRemoveAsync`, `prepareScreenCaptureAsync`, `prepareConversationMuteAsync`, and the `prepareGroup*Async` methods) so the SDK calls `resolvePublicKeys` when required public keys are not loaded yet. Synchronous calls use only already-stored keys (from `addPublicKeys` or prior `decryptEvents` calls) and throw `InvalidInput` if required keys are missing.
+- **JavaScript, TypeScript, and C# (.NET):** Use the `*Async` methods (`prepareConversationKeyChangeAsync`, `recoverSendAsync`, `encryptMessageAsync`, `encryptReplyAsync`, `encryptForwardAsync`, `encryptAddReactionAsync`, `encryptRemoveReactionAsync`, `encryptEditAsync`, `prepareMarkConversationReadAsync`, `prepareMessageDeleteAsync`, `prepareConversationArchiveAsync`, `prepareConversationDeleteAsync`, `prepareMessageTtlChangeAsync`, `prepareMessageTtlRemoveAsync`, `prepareScreenCaptureAsync`, and `prepareConversationMuteAsync`) so the SDK calls `resolvePublicKeys` when required public keys are not loaded yet. Synchronous calls use only already-stored keys (from `addPublicKeys` or prior `decryptEvents` calls) and throw `InvalidInput` if required keys are missing.
 - **Python, Go, Rust, Java, Ruby, and PHP:** The regular methods invoke `resolve_public_keys` automatically when set.
 
 ---
@@ -317,17 +316,19 @@ const event = peerChat.decryptEvent({ eventB64 });
 
 ## Supported and unsupported actions
 
+Connected apps are 1:1 only right now. Group chat support is coming as a fast follow (see the note in [How connected apps work](#how-connected-apps-work)).
+
 | Action | Connected-app mode behavior |
 |:-------|:----------------------------|
 | **Decrypting history and live events** (`decryptEvents`, `decryptEventsAsync`, `decryptEvent`, `decryptFile`, `fileDecryptor`, `addConversationKeys`) | Supported. |
-| **Starting and rotating conversations** (`prepareConversationKeyChange`, `prepareConversationKeyChangeAsync`) | Supported for non-self 1:1 conversations and groups (`g…`). Infers the connected user when unambiguous (or accepts `senderId` explicitly). Wraps connected-app keys on non-self 1:1 conversations; omits `connected_app_conversation_keys` on groups. Note: the X API does not yet support connected-app group key rotation (requests currently fail on the X API). Rejects self-DMs and bare user IDs without `senderId` with `InvalidInput`. |
-| **Sending messages** (`encryptMessage`, `encryptReply`, `encryptForward`, `encryptAddReaction`, `encryptRemoveReaction`, `encryptEdit`, plus `*Async` and `encryptFile`, `fileEncryptor`) | Supported for non-self 1:1 conversations and groups (`g…`, with explicit `senderId`). Rejects self-DMs and bare user IDs without `senderId`. |
-| **Recovering from send failures** (`recoverSend` / `recoverSendAsync` with `conversationKeyOutOfDate` or `recipientKeyChanged`) | Supported for non-self 1:1 conversations and groups (`g…`, with `memberIds`; note that connected-app group key rotation is not yet supported by the X API). Rejects self-DMs and bare user IDs without `senderId` with `InvalidInput`. |
-| **Read receipts** (`prepareMarkConversationRead`, `prepareMarkConversationReadAsync`) | Supported for non-self 1:1 conversations and groups (`g…`, with explicit `senderId`). Rejects self-DMs and bare user IDs without `senderId` with `InvalidInput`. |
-| **Message deletes** (`prepareMessageDelete`, `prepareMessageDeleteAsync`) | Supported for non-self 1:1 conversations (delete-for-self and delete-for-all) and groups (`g…`, with explicit `senderId`). Note: the SDK signs both delete modes for groups, but the X API currently rejects connected-app group deletes with `deleteForAll: true` (HTTP 400); only delete-for-self works in groups for connected apps today. Rejects self-DMs and bare user IDs without `senderId` with `InvalidInput`. |
-| **Conversation deletes** (`prepareConversationDelete`, `prepareConversationDeleteAsync`) | Supported for non-self 1:1 conversations and groups (`g…`, with explicit `senderId`). Rejects self-DMs and bare user IDs without `senderId` with `InvalidInput`. |
-| **Conversation settings** (`prepareMessageTtlChange`, `prepareMessageTtlRemove`, `prepareConversationMute`, `prepareConversationArchive`, `prepareScreenCapture`, plus `*Async` in JS and .NET) | Supported for non-self 1:1 conversations and groups (`g…`, with explicit `senderId`). Note: the SDK signs `prepareConversationArchive` for groups, but the X API currently rejects connected-app group archive and unarchive (`400 Invalid action signature`; archive/unarchive works in non-self 1:1s). Rejects self-DMs and bare user IDs without `senderId` with `InvalidInput`. |
-| **Group actions** (`prepareGroupCreate`, `prepareGroupMembersChange`, `prepareGroupMembersRemove`, `prepareGroupLeave`, `prepareGroupTitleChange`, `prepareGroupDescriptionChange`, `prepareGroupAvatarChange`, `prepareGroupAdminsAdd`, `prepareGroupAdminsRemove`, `prepareGroupInviteEnable`, `prepareGroupInviteDisable`, `prepareGroupJoinRequest`, `prepareGroupJoinReject`, plus `*Async` in JS and .NET) | Signed by the SDK for `g…` groups. Group key-change calls infer `senderId` when unambiguous (or accept `senderId` explicitly) and omit `connected_app_conversation_keys`; other group actions require an explicit `senderId`. Note: the X API does not yet support connected-app group key creation or member add/remove (those calls currently fail on the X API). |
+| **Starting and rotating conversations** (`prepareConversationKeyChange`, `prepareConversationKeyChangeAsync`) | Supported for non-self 1:1 conversations. Infers the connected user when unambiguous (or accepts `senderId` explicitly) and wraps connected-app keys (`connected_app_conversation_keys`). Rejects self-DMs and bare user IDs without `senderId` with `InvalidInput`. |
+| **Sending messages** (`encryptMessage`, `encryptReply`, `encryptForward`, `encryptAddReaction`, `encryptRemoveReaction`, `encryptEdit`, plus `*Async` and `encryptFile`, `fileEncryptor`) | Supported for non-self 1:1 conversations. Rejects self-DMs and bare user IDs without `senderId`. |
+| **Recovering from send failures** (`recoverSend` / `recoverSendAsync` with `conversationKeyOutOfDate` or `recipientKeyChanged`) | Supported for non-self 1:1 conversations. Rejects self-DMs and bare user IDs without `senderId` with `InvalidInput`. |
+| **Read receipts** (`prepareMarkConversationRead`, `prepareMarkConversationReadAsync`) | Supported for non-self 1:1 conversations. Rejects self-DMs and bare user IDs without `senderId` with `InvalidInput`. |
+| **Message deletes** (`prepareMessageDelete`, `prepareMessageDeleteAsync`) | Supported for non-self 1:1 conversations (delete-for-self and delete-for-all). Rejects self-DMs and bare user IDs without `senderId` with `InvalidInput`. |
+| **Conversation deletes** (`prepareConversationDelete`, `prepareConversationDeleteAsync`) | Supported for non-self 1:1 conversations. Rejects self-DMs and bare user IDs without `senderId` with `InvalidInput`. |
+| **Conversation settings** (`prepareMessageTtlChange`, `prepareMessageTtlRemove`, `prepareConversationMute`, `prepareConversationArchive`, `prepareScreenCapture`, plus `*Async` in JS and .NET) | Supported for non-self 1:1 conversations, including archive and unarchive. Rejects self-DMs and bare user IDs without `senderId` with `InvalidInput`. |
+| **Group actions** (`prepareGroupCreate`, `prepareGroupMembersChange`, `prepareGroupMembersRemove`, `prepareGroupLeave`, `prepareGroupTitleChange`, `prepareGroupDescriptionChange`, `prepareGroupAvatarChange`, `prepareGroupAdminsAdd`, `prepareGroupAdminsRemove`, `prepareGroupInviteEnable`, `prepareGroupInviteDisable`, `prepareGroupJoinRequest`, `prepareGroupJoinReject`, plus `*Async` in JS and .NET) | Not supported for connected apps yet. Group chat support is coming as a fast follow. Use a direct-account session without `clientAppId` for group chats. |
 
 ---
 
