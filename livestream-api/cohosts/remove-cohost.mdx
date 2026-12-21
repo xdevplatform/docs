@@ -1,0 +1,43 @@
+---
+title: Remove a Broadcast Co-host
+sidebarTitle: Remove a Broadcast Co-host
+description: "DELETE /2/broadcasts/:id/cohosts/:user_id removes a co-host from one of the authenticated user's broadcasts and takes them off air."
+keywords: ["remove broadcast co-host", "DELETE /2/broadcasts/:id/cohosts/:user_id", "co-hosts", "cohosts", "withdraw co-host invite", "broadcast.write"]
+openapi: "delete /2/broadcasts/{id}/cohosts/{user_id}"
+---
+
+Removes a co-host from one of the authenticated user's broadcasts. `:id` is the alphanumeric broadcast ID and `:user_id` is the co-host's numeric user ID. See [Broadcast Co-hosts](/livestream-api/cohosts/overview) for how co-hosting works.
+
+Removing a co-host withdraws their invite, whether or not they have accepted it. A co-host who is on air goes off air right away. They are no longer returned by [List Broadcast Co-hosts](/livestream-api/cohosts/list-cohosts), and must be [invited](/livestream-api/cohosts/invite-cohost) and accept again before they can go back on air.
+
+To take a co-host off air and keep them as a co-host, use [Put a Co-host On or Off Air](/livestream-api/cohosts/update-cohost) with `{ "on_air": false }` instead.
+
+This endpoint has no request body. On success, the response is `200`:
+
+```json
+{
+  "data": {
+    "deleted": true
+  }
+}
+```
+
+Removing a user who isn't a co-host changes nothing and returns the same response.
+
+## Authentication and rate limit
+
+Requires [user context authentication](/livestream-api/authentication): OAuth 2.0 with the `broadcast.read` and `broadcast.write` scopes, or OAuth 1.0a with read and write access. The route allows 100 requests per 15 minutes per user.
+
+## Errors
+
+Errors use the standard X API problem format.
+
+| Status | Problem `type` | When | What to do |
+|:-------|:---------------|:-----|:-----------|
+| `400` | `https://api.x.com/2/problems/invalid-request` | `The host can't be their own co-host.` `:user_id` is the authenticated user's own ID. | Pass a co-host's user ID. |
+| `401` | `about:blank` | The request isn't authenticated. | Send a valid user-context access token. |
+| `403` | `https://api.x.com/2/problems/missing-scopes` | The OAuth 2.0 token lacks `broadcast.write`. | Re-authorize the user with the `broadcast.read` and `broadcast.write` scopes. |
+| `404` | `https://api.x.com/2/problems/resource-not-found` | The broadcast doesn't exist or belongs to another user. | Check the broadcast ID. |
+| `409` | `https://api.x.com/2/problems/conflict` | `This broadcast's co-hosts can't be changed.` For example, the broadcast has ended. | Don't retry. |
+| `409` | `https://api.x.com/2/problems/conflict` | `The broadcast's co-hosts changed during the request. Retry.` | Retry the request. |
+| `503` | `about:blank` | Temporary failure. A `503` doesn't confirm whether the co-host was removed. | Retry with backoff. The request is safe to repeat. |

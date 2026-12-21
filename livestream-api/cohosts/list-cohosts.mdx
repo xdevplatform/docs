@@ -1,0 +1,63 @@
+---
+title: List Broadcast Co-hosts
+sidebarTitle: List Broadcast Co-hosts
+description: "GET /2/broadcasts/:id/cohosts returns the co-hosts of one of the authenticated user's broadcasts: who is invited, who has accepted, and who is on air."
+keywords: ["list broadcast co-hosts", "GET /2/broadcasts/:id/cohosts", "co-hosts", "cohosts", "on air", "broadcast.read"]
+openapi: "get /2/broadcasts/{id}/cohosts"
+---
+
+Returns the co-hosts of one of the authenticated user's broadcasts: the users invited to appear on it, whether each has accepted, and whether each is on air. `:id` is the alphanumeric broadcast ID. See [Broadcast Co-hosts](/livestream-api/cohosts/overview) for how co-hosting works.
+
+The whole list is returned in one response, without paging.
+
+```json
+{
+  "data": [
+    { "user_id": "2244994945", "state": "accepted", "on_air": true },
+    { "user_id": "783214", "state": "invited", "on_air": false }
+  ],
+  "meta": { "result_count": 2 }
+}
+```
+
+`meta.result_count` is the number of co-hosts in `data`. A broadcast without co-hosts returns an empty `data` array.
+
+## Reading the list
+
+- **`state`** is `invited` until the user accepts the invite, then `accepted`. Poll this route after [inviting a user](/livestream-api/cohosts/invite-cohost) to see when they accept.
+- **`on_air`** is whether the co-host is on air. Before the broadcast starts, it is whether they go on air when it starts.
+- **A user who declined reads as `invited`.** The list doesn't say whether an invited user has declined, and they can still accept.
+- **Removed co-hosts aren't listed.**
+- **Users are returned by ID only.** To show names and avatars, look the users up with [`GET /2/users`](/x-api/users/get-users-by-ids).
+
+## Authentication and rate limit
+
+Requires [user context authentication](/livestream-api/authentication): OAuth 2.0 with the `broadcast.read` scope, or OAuth 1.0a. The route allows 450 requests per 15 minutes per user.
+
+## Errors
+
+A broadcast that doesn't exist, was deleted or belongs to another user returns `200` with an `errors` array and no `data`:
+
+```json
+{
+  "errors": [
+    {
+      "type": "https://api.x.com/2/problems/resource-not-found",
+      "title": "Not Found Error",
+      "detail": "Could not find broadcast with id: [2AbCdEfGhIjKlM].",
+      "resource_type": "broadcast",
+      "resource_id": "2AbCdEfGhIjKlM",
+      "parameter": "id",
+      "value": "2AbCdEfGhIjKlM"
+    }
+  ]
+}
+```
+
+Other errors use the standard X API problem format.
+
+| Status | Problem `type` | When | What to do |
+|:-------|:---------------|:-----|:-----------|
+| `401` | `about:blank` | The request isn't authenticated. | Send a valid user-context access token. |
+| `403` | `https://api.x.com/2/problems/missing-scopes` | The OAuth 2.0 token lacks `broadcast.read`. | Re-authorize the user with the `broadcast.read` scope. |
+| `503` | `about:blank` | Temporary failure. | Retry with backoff. |

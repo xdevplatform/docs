@@ -1,0 +1,69 @@
+---
+title: Put a Co-host On or Off Air
+sidebarTitle: Put a Co-host On or Off Air
+description: "PUT /2/broadcasts/:id/cohosts/:user_id puts a co-host of one of the authenticated user's broadcasts on air or takes them off air."
+keywords: ["put co-host on air", "take co-host off air", "PUT /2/broadcasts/:id/cohosts/:user_id", "co-hosts", "cohosts", "on_air", "broadcast.write"]
+openapi: "put /2/broadcasts/{id}/cohosts/{user_id}"
+---
+
+Puts a co-host of one of the authenticated user's broadcasts on air, or takes them off air. `:id` is the alphanumeric broadcast ID and `:user_id` is the co-host's numeric user ID. See [Broadcast Co-hosts](/livestream-api/cohosts/overview) for how co-hosting works.
+
+Only a co-host who has accepted their invite can go on air. Check their `state` with [List Broadcast Co-hosts](/livestream-api/cohosts/list-cohosts).
+
+While a co-host is on air, X shows them as live on the broadcast, for example on their profile. The first time a co-host goes on air in a broadcast, X can notify their followers. Taking a co-host off air keeps them as a co-host, so they can go back on air later.
+
+<Note>
+Putting a co-host on air doesn't change the video. The stream still comes from your encoder, so bring the co-host into the video with your own production tools and call this route when they join or leave.
+</Note>
+
+Before the broadcast starts, `on_air` sets whether the co-host goes on air when it starts.
+
+## Request body
+
+| Field | Type | Description |
+|:------|:-----|:------------|
+| `on_air` | boolean | Required. `true` to put the co-host on air, `false` to take them off air. |
+
+The body is strictly typed: `on_air` must be a JSON boolean (a string such as `"true"` is rejected), and any other field is rejected with `400`.
+
+```json
+{
+  "on_air": true
+}
+```
+
+## Response
+
+On success, the response is `200` with the co-host's `on_air` after the change:
+
+```json
+{
+  "data": {
+    "on_air": true
+  }
+}
+```
+
+A request that asks for the state the co-host is already in changes nothing and returns `200`. Taking a user off air who isn't on air, or who isn't a co-host, returns `200` with `"on_air": false`.
+
+## Authentication and rate limit
+
+Requires [user context authentication](/livestream-api/authentication): OAuth 2.0 with the `broadcast.read` and `broadcast.write` scopes, or OAuth 1.0a with read and write access. The route allows 300 requests per 15 minutes per user.
+
+## Errors
+
+Errors use the standard X API problem format.
+
+| Status | Problem `type` | When | What to do |
+|:-------|:---------------|:-----|:-----------|
+| `400` | `https://api.x.com/2/problems/invalid-request` | The body is invalid: `on_air` is missing or isn't a boolean, or there is an unknown field. The message for each problem is in the `errors` array. | Fix the request body. |
+| `400` | `https://api.x.com/2/problems/invalid-request` | `The host can't be their own co-host.` `:user_id` is the authenticated user's own ID. | Pass a co-host's user ID. |
+| `401` | `about:blank` | The request isn't authenticated. | Send a valid user-context access token. |
+| `403` | `https://api.x.com/2/problems/missing-scopes` | The OAuth 2.0 token lacks `broadcast.write`. | Re-authorize the user with the `broadcast.read` and `broadcast.write` scopes. |
+| `403` | `about:blank` | `This user can't co-host.` The user's account can't appear on a broadcast. | Don't retry. |
+| `404` | `https://api.x.com/2/problems/resource-not-found` | The broadcast doesn't exist or belongs to another user. | Check the broadcast ID. |
+| `409` | `https://api.x.com/2/problems/conflict` | `This user has not accepted a co-host invite.` The user was never invited, hasn't accepted yet, has left, or was removed. | [Invite the user](/livestream-api/cohosts/invite-cohost) and wait for them to accept. |
+| `409` | `https://api.x.com/2/problems/conflict` | `This broadcast's co-hosts can't be changed.` For example, the broadcast has ended. | Don't retry. |
+| `409` | `https://api.x.com/2/problems/conflict` | `This broadcast has reached its co-host limit.` | Don't retry. |
+| `409` | `https://api.x.com/2/problems/conflict` | `The broadcast's co-hosts changed during the request. Retry.` | Retry the request. |
+| `503` | `about:blank` | Temporary failure. A `503` doesn't confirm whether the change was applied. | Retry with backoff. The request is safe to repeat. |
