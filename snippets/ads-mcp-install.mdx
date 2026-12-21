@@ -1,0 +1,222 @@
+export const AdsMcpInstall = () => {
+  const [agent, setAgent] = useState("grok");
+  const [copied, setCopied] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const tabRefs = useRef({});
+  const resetTimer = useRef(null);
+
+  const prompt = [
+    "# Set up the X Ads MCP for me",
+    "",
+    "Connect the official X Ads MCP server (`https://ads-api.x.com/mcp`) to the AI client you're running in so I can manage my X ads through you. Docs: https://docs.x.com/x-ads-api/mcp",
+    "",
+    "**Rules**",
+    "- I sign in to X myself. Never ask for or type my password or 2FA codes, and don't accept developer terms for me.",
+    "- Whenever I need to do something myself (sign in, approve, click, copy a value), tell me exactly what to do and end with \"Let me know when you're done.\" Then wait for me before continuing.",
+    "- Ask me before creating a developer app or changing any setting.",
+    "- Never activate campaigns or spend money. New campaigns are drafts until activated.",
+    "- I'll paste any client secret straight into the client's settings. Keep it out of chat and logs.",
+    "- Set up full access (read and write) by default; don't suggest or recommend read-only. Only if I explicitly ask for read-only, use `https://ads-api.x.com/mcp?read_only=true` and omit the `ads.write` scope.",
+    "",
+    "**Step 0: Figure out which client you're running in.** Work out which app you're running in, not which model you are (for example, Claude inside Cursor counts as Cursor). If you're not sure, ask me. Then:",
+    "- **Grok Bot:** have me open Connected apps (grok.com/connectors), pick **X Ads**, and sign in. Go to Step 3.",
+    "- **Grok Build:** install the built-in **X Ads** plugin (Settings → Plugins, or `/add-plugin x-ads`) and have me sign in. Go to Step 3.",
+    "- **Anything else:** continue. You need my own X app.",
+    "",
+    "**Step 1: Create an X app for this client.** One app per client: signing in from another client with the same app revokes this one's tokens.",
+    "- **ChatGPT / Codex app:** Native App. Callback: the Callback URL in Advanced OAuth settings (Step 2).",
+    "- **Codex CLI / IDE extension:** Native App. Callback: `http://127.0.0.1:8080/callback/s5FKS3HEFcGW`",
+    "- **Claude.ai / Claude desktop:** Web App (has a Client Secret). Callback: `https://claude.ai/api/mcp/auth_callback`",
+    "- **Claude Code:** Native App. Callback: `http://localhost:8080/callback`",
+    "- **Other:** Native App unless the client needs a secret. Callback: the redirect URL your client shows, else `http://localhost:8080/callback`",
+    "",
+    "With browser control, once I approve, open https://console.x.com (I'll log in), create or choose an app (environment: **Production**, not Development or Staging), then:",
+    "1. **API access → Manage:** attach the app to an Ads plan (otherwise calls return `403`). If I don't have one, choose **Start an Ads plan**, then **Connect production**.",
+    "2. **User authentication settings:** permissions **Read and write**; Type of app and Callback URI as above; Website URL `https://x.com`. Save.",
+    "3. **Keys and tokens:** copy the **OAuth 2.0 Client ID** (long string, not the numeric App ID). For a Web App, I'll copy the secret myself.",
+    "",
+    "Without browser control, give me these steps and ask me to paste back only the Client ID.",
+    "",
+    "**Step 2: Add the server to yourself**",
+    "- **ChatGPT / Codex app:** Plugins (chatgpt.com/plugins in ChatGPT) → **Add** → **Add a custom MCP server**. Name `X Ads`, the URL above, Authentication **OAuth**. In **Advanced OAuth settings**, only paste the Client ID; add the Callback URL shown there to the X app and save it. Then **I understand and want to continue** → **Create as a plugin**. Business/Enterprise/Edu admins must allow custom MCP servers.",
+    "- **Claude.ai / Claude desktop:** Settings → Connectors → **Add custom connector** with the URL above; under **Advanced settings** enter the Client ID and Client Secret; **Connect**.",
+    "- **Codex CLI / IDE extension:** add to `~/.codex/config.toml`:",
+    "  ```toml",
+    "  [mcp_servers.x-ads]",
+    "  url = \"https://ads-api.x.com/mcp\"",
+    "  [mcp_servers.x-ads.oauth]",
+    "  client_id = \"<CLIENT_ID>\"",
+    "  callback_url = \"http://127.0.0.1:8080/callback/s5FKS3HEFcGW\"",
+    "  callback_port = 8080",
+    "  ```",
+    "  then run `codex mcp login x-ads`.",
+    "- **Claude Code:** `claude mcp add x-ads https://ads-api.x.com/mcp --transport http --client-id <CLIENT_ID> --callback-port 8080`, then `/mcp` to sign in.",
+    "- **Other:** add a Streamable HTTP server with OAuth and my Client ID. Scopes if asked: `ads.read ads.write offline.access`, plus `media` for uploads.",
+    "",
+    "I'll approve on X's consent screen with the account that has my ad accounts.",
+    "",
+    "**Step 3: Verify.** Call `list_ads_accounts` and summarize my accounts (empty means my X user lacks access; check ads.x.com). Suggest next asks: \"Show my spend for the last 7 days\", \"Draft a website traffic campaign\", \"Set up my X pixel\".",
+    "",
+    "**Troubleshooting**",
+    "- Callback error: Callback URI doesn't exactly match, or the numeric App ID was used instead of the OAuth 2.0 Client ID.",
+    "- Fails right after Authorize: wrong app type for this client.",
+    "- `403`: app isn't attached to an Ads plan (API access → Manage).",
+    "- `401` or signed out: another client used this app; give each its own.",
+    "- Tools missing: refresh the connector, start a new chat.",
+    "- Upload refused: reconnect with the `media` scope.",
+    "",
+  ].join("\n");
+
+  const botIcon = (
+    <svg className="x-mcp-bot" viewBox="-15 -15 259 259" aria-hidden="true">
+      <g transform="translate(114.2705 114.2705) scale(1.0404) translate(-114.2705 -114.2705)">
+        <path fill="currentColor" d="M221.23 74.07C226.83 88.96 229.26 104.98 228.35 120.86C227.48 135.80 223.65 150.55 217.14 164.02C194.82 210.17 144.19 235.89 93.76 226.68C81.80 224.50 70.20 220.40 59.53 214.58C48.04 208.31 37.64 200.05 28.94 190.27C19.60 179.80 12.24 167.61 7.30 154.47C1.70 139.58 -0.73 123.56 0.19 107.68C1.05 92.74 4.88 77.99 11.39 64.52C33.71 18.37 84.34 -7.35 134.77 1.86C146.73 4.04 158.33 8.14 169.00 13.96C180.49 20.23 190.89 28.49 199.59 38.27C208.93 48.74 216.29 60.94 221.23 74.07Z" />
+        <path className="x-mcp-bot-eye" d="M114.40 49.45L117.68 49.47L120.89 50.12L123.90 51.40L126.58 53.29L128.75 55.74L130.74 58.36L132.67 61.01L134.59 63.67L136.49 66.35L138.35 69.06L140.18 71.78L142.00 74.52L143.78 77.26L145.55 80.03L147.28 82.82L148.81 85.72L149.71 88.87L149.89 92.13L149.32 95.36L148.01 98.37L146.02 100.97L143.47 103.02L140.51 104.41L137.29 105.07L134.02 104.98L130.85 104.17L127.92 102.70L125.36 100.64L123.30 98.10L121.55 95.33L119.76 92.57L117.96 89.83L116.15 87.09L114.30 84.37L112.46 81.67L110.58 78.97L108.68 76.29L106.77 73.62L104.84 70.97L102.97 68.27L101.76 65.23L101.43 61.98L101.99 58.76L103.39 55.80L105.52 53.30L108.17 51.38L111.18 50.09Z" />
+        <path className="x-mcp-bot-eye" d="M162.75 26.43L165.71 26.73L168.56 27.58L171.28 28.83L173.81 30.37L176.18 32.19L178.32 34.27L180.29 36.51L182.20 38.81L184.06 41.14L185.86 43.52L187.60 45.92L189.30 48.39L190.93 50.88L192.51 53.41L194.03 55.98L195.50 58.58L196.90 61.20L198.23 63.86L199.23 66.68L199.80 69.60L199.77 72.58L198.95 75.42L197.05 77.70L194.30 78.76L191.34 78.55L188.56 77.49L186.06 75.88L183.84 73.88L181.92 71.60L180.29 69.11L178.90 66.47L177.46 63.87L175.98 61.27L174.43 58.72L172.84 56.20L171.20 53.71L169.51 51.25L167.76 48.85L165.96 46.47L164.11 44.12L162.20 41.84L160.24 39.58L158.50 37.16L157.21 34.48L156.69 31.56L157.51 28.74L159.83 26.94Z" />
+      </g>
+    </svg>
+  );
+
+  const agentsIcon = (
+    <svg className="x-mcp-agents" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M15 13h-2V9h2zm4 0h-2V9h2z" />
+      <path d="M15 4a8 8 0 1 1 0 16 8 8 0 0 1 0-16m0 2a6 6 0 1 0 0 12 6 6 0 0 0 0-12" />
+      <path d="M9 4Q7.63 5.03 6.67 6.47a6 6 0 0 0 0 11.06Q7.63 18.97 9 20A8 8 0 0 1 9 4" />
+    </svg>
+  );
+
+  const agents = [
+    { id: "grok", label: "Grok Bot", icon: botIcon },
+    { id: "other", label: "Other agents", icon: agentsIcon },
+  ];
+
+  useEffect(() => () => window.clearTimeout(resetTimer.current), []);
+
+  const onTabKeyDown = (event) => {
+    const index = agents.findIndex((item) => item.id === agent);
+    const last = agents.length - 1;
+    const next = {
+      ArrowRight: index === last ? 0 : index + 1,
+      ArrowLeft: index === 0 ? last : index - 1,
+      Home: 0,
+      End: last,
+    }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    setAgent(agents[next].id);
+    tabRefs.current[agents[next].id].focus();
+  };
+
+  const copyPrompt = async () => {
+    try {
+      await navigator.clipboard.writeText(prompt);
+    } catch (error) {
+      setExpanded(true);
+      return;
+    }
+    setCopied(true);
+    window.clearTimeout(resetTimer.current);
+    resetTimer.current = window.setTimeout(() => setCopied(false), 2000);
+  };
+
+  return (
+    <div className="x-mcp-install not-prose">
+      <div className="x-surface">
+        <div className="x-mcp-head">
+          <div className="x-headline2 x-text-primary" id="x-mcp-title">Set up X Ads MCP</div>
+          <div className="x-mcp-switch" role="tablist" aria-labelledby="x-mcp-title">
+            {agents.map((item) => (
+              <button
+                key={item.id}
+                ref={(node) => {
+                  tabRefs.current[item.id] = node;
+                }}
+                type="button"
+                role="tab"
+                id={`x-mcp-tab-${item.id}`}
+                aria-controls={`x-mcp-panel-${item.id}`}
+                aria-selected={agent === item.id}
+                tabIndex={agent === item.id ? 0 : -1}
+                onClick={() => setAgent(item.id)}
+                onKeyDown={onTabKeyDown}
+              >
+                {item.icon}
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div role="tabpanel" id="x-mcp-panel-grok" aria-labelledby="x-mcp-tab-grok" hidden={agent !== "grok"}>
+          <div className="x-mcp-row">
+            <p>Add the X Ads plugin to Grok Bot, then sign in with your X account. No developer app needed.</p>
+            <a
+              className="x-btn x-mcp-action"
+              href="https://x.ai/bot/plugin/59384947"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Add to Grok Bot
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+                <path d="M18 16.5h-2V9.41l-9 9L5.59 17l9-9H7.5V6H18z" />
+              </svg>
+              <span className="x-mcp-sr">(opens in a new tab)</span>
+            </a>
+          </div>
+        </div>
+
+        <div role="tabpanel" id="x-mcp-panel-other" aria-labelledby="x-mcp-tab-other" hidden={agent !== "other"}>
+          <div className="x-mcp-row">
+            <div>
+              <p>Claude, ChatGPT, Codex, Cursor and more. Paste one prompt and your agent sets itself up.</p>
+              <button
+                type="button"
+                className="x-mcp-view"
+                aria-expanded={expanded}
+                aria-controls="x-mcp-prompt"
+                onClick={() => setExpanded(!expanded)}
+              >
+                {expanded ? "Hide prompt" : "View prompt"}
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M6 9l6 6 6-6" />
+                </svg>
+              </button>
+            </div>
+            <button type="button" className="x-btn-outline x-mcp-action" onClick={copyPrompt}>
+              <span className="x-mcp-copy" data-copied={copied ? "" : undefined}>
+                <span>
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+                    <path fillRule="evenodd" d="M11.2 7q1.23-.01 2.05.04a4 4 0 0 1 1.57.4 4 4 0 0 1 1.74 1.74c.25.49.35 1 .4 1.57q.05.82.04 2.05v3.4q.01 1.23-.04 2.05a4 4 0 0 1-.4 1.57 4 4 0 0 1-1.74 1.74c-.49.25-1 .35-1.57.4q-.82.05-2.05.04H7.8q-1.23.01-2.05-.04a4 4 0 0 1-1.57-.4 4 4 0 0 1-1.74-1.74 4 4 0 0 1-.4-1.57Q2 17.43 2 16.2v-3.4q-.01-1.23.04-2.05a4 4 0 0 1 .4-1.57 4 4 0 0 1 1.74-1.74c.49-.25 1-.35 1.57-.4Q6.57 7 7.8 7zM7.8 9c-.86 0-1.44 0-1.89.04-.44.03-.66.1-.82.18a2 2 0 0 0-.87.87c-.08.16-.15.38-.18.82C4 11.36 4 11.94 4 12.8v3.4c0 .86 0 1.44.04 1.89.03.44.1.66.18.82q.3.57.87.87c.16.08.38.15.82.18.45.04 1.03.04 1.89.04h3.4c.86 0 1.44 0 1.89-.04.44-.03.66-.1.82-.18a2 2 0 0 0 .87-.87c.08-.16.15-.38.18-.82.04-.45.04-1.03.04-1.89v-3.4c0-.86 0-1.44-.04-1.89-.03-.44-.1-.66-.18-.82a2 2 0 0 0-.87-.87 2 2 0 0 0-.82-.18C12.64 9 12.06 9 11.2 9z" clipRule="evenodd" />
+                    <path d="M16.2 2q1.23-.01 2.05.04a4 4 0 0 1 1.57.4 4 4 0 0 1 1.74 1.74c.25.49.35 1 .4 1.57q.05.82.04 2.05v3.4q.01 1.23-.04 2.05a4 4 0 0 1-.4 1.57 4 4 0 0 1-1.74 1.74q-.4.2-.82.29v-2.12a2 2 0 0 0 .78-.82c.08-.16.15-.38.18-.82.04-.45.04-1.03.04-1.89V7.8c0-.86 0-1.44-.04-1.89-.03-.44-.1-.66-.18-.82a2 2 0 0 0-.87-.87 2 2 0 0 0-.82-.18C17.64 4 17.06 4 16.2 4h-3.4c-.86 0-1.44 0-1.89.04-.44.03-.66.1-.82.18a2 2 0 0 0-.82.78H7.15q.09-.42.29-.82a4 4 0 0 1 1.74-1.74c.49-.25 1-.35 1.57-.4Q11.57 2 12.8 2z" />
+                  </svg>
+                  Copy setup prompt
+                </span>
+                <span aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+                    <path d="M19.4 6.32 9.64 18.95 4.1 14.1l1.32-1.5 3.95 3.46L17.82 5.1z" />
+                  </svg>
+                  Copied
+                </span>
+              </span>
+            </button>
+            <span className="x-mcp-sr" role="status">{copied ? "Copied" : ""}</span>
+          </div>
+          <pre
+            className="x-mcp-prompt"
+            id="x-mcp-prompt"
+            role="region"
+            aria-label="Setup prompt"
+            tabIndex={0}
+            hidden={!expanded}
+          >
+            {prompt}
+          </pre>
+        </div>
+      </div>
+
+      <p className="x-mcp-foot">
+        Using Grok Build? Run <code>/add-plugin x-ads</code>. Setting up by hand? Follow the <a href="#quickstart">Quickstart</a>.
+      </p>
+    </div>
+  );
+};
