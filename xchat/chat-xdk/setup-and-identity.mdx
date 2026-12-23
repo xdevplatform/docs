@@ -338,29 +338,43 @@ Omit `clientAppId` on `setIdentity` so every encrypt and prepare call signs dire
 ## First-time key registration
 
 <Warning>
-Check `GET /2/users/{id}/public_keys` before generating keys. Calling `generateKeypairs` and `POST /2/users/{id}/public_keys` on an account that already uses X Chat replaces its cryptographic identity and makes messages encrypted under the old keys unreadable.
+Calling `generateKeypairs` and `POST /2/users/{id}/public_keys` on an account that already uses X Chat replaces its cryptographic identity. The official X apps then use only the new key. Unless you back it up with a passcode, using the new key's own `juicebox_config`, the account owner is locked out of X Chat in those apps. Messages encrypted under the old key can be read only with the old private key. To replace a key on purpose, see [Rotate account keys](/xchat/handling-private-keys#rotate-account-keys).
 </Warning>
 
-If your app owner account (or a new bot or self-hosted account) has no registered public keys yet, follow this one-time sequence:
+To set up your app owner account, a new bot, or a self-hosted account, follow this one-time sequence:
 
-1. Create a `Chat` instance without a `juiceboxConfig` (X creates the account's `juicebox_config` when you register the public key).
-2. Call `generateKeypairs()` to create fresh identity and signing keypairs and get a `PublicKeyRegistrationPayload`.
-3. Post the registration payload to `POST /2/users/{id}/public_keys` and save the `public_key_version` (and `juicebox_config`, if using secure key backup) returned in `data`.
-4. Store the private keys. For a server, connected app owner, or bot, call `exportKeys()` and store the bytes in your secret manager. For an on-device client using secure key backup, pass `juicebox_config` (from the registration response or `GET /2/users/{id}/public_keys`) to `updateConfig`, and call `setup(pin)`.
-5. Call `setIdentity` with the user ID, the registered `public_key_version`, and (for a connected app session) `clientAppId`.
+1. Call `GET /2/users/{id}/public_keys`. If the response has a key, stop and load that key instead. If the request fails, check again later. Continue only after a successful response with no keys.
+2. Create a `Chat` instance without a `juiceboxConfig` (X creates the key's `juicebox_config` when you register the public key).
+3. Call `generateKeypairs()` to create fresh identity and signing keypairs and get a `PublicKeyRegistrationPayload`.
+4. Post the registration payload to `POST /2/users/{id}/public_keys` and save the `public_key_version` and `juicebox_config` returned in `data`.
+5. On a server, call `exportKeys()` and store the bytes in your secret manager.
+6. Back up the private keys: pass the `juicebox_config` from step 4 to `updateConfig`, and call `setup(pin)`. Without this backup, the account owner can't open X Chat in the official X apps.
+7. Call `setIdentity` with the user ID, the registered `public_key_version`, and (for a connected app session) `clientAppId`.
 
 <Tabs>
   <Tab title="TypeScript (Node server)">
     ```typescript
     import { createChat } from "@xdevplatform/chat-xdk-server";
 
-    const appChat = await createChat();
+    // First call GET /2/users/{appOwnerId}/public_keys. Continue only if it returns no keys.
+    const realmTokens = new Map<string, string>();
+    const appChat = await createChat({
+      getAuthToken: async (realmId) => realmTokens.get(String(realmId).toLowerCase()) ?? "",
+    });
     const registration = appChat.generateKeypairs();
-    // POST registration to POST /2/users/{appOwnerId}/public_keys and read public_key_version.
+    // POST registration to POST /2/users/{appOwnerId}/public_keys,
+    // then read public_key_version and juicebox_config from the response's data.
 
     const exported = appChat.exportKeys();
     await secretStore.put("app-owner-chat-keys", exported);
     exported.fill(0);
+
+    for (const { key, value } of juiceboxConfig.token_map) {
+      realmTokens.set(String(key).toLowerCase(), value.token);
+    }
+    appChat.updateConfig(JSON.stringify(juiceboxConfig));
+    await appChat.setup(pinBytes);
+    pinBytes.fill(0);
 
     appChat.setIdentity({
       userId: appOwnerId,
@@ -371,15 +385,22 @@ If your app owner account (or a new bot or self-hosted account) has no registere
   </Tab>
   <Tab title="Python">
     ```python
+    import json
     from chat_xdk import Chat, SetIdentityParams
 
+    # First call GET /2/users/{app_owner_id}/public_keys. Continue only if it returns no keys.
     app_chat = Chat()
     registration = app_chat.generate_keypairs()
-    # POST registration to POST /2/users/{app_owner_id}/public_keys and read public_key_version.
+    # POST registration to POST /2/users/{app_owner_id}/public_keys,
+    # then read public_key_version and juicebox_config from the response's data.
 
     exported = app_chat.export_keys()  # mutable bytearray so you can zero it after storing
     secret_store.put("app-owner-chat-keys", bytes(exported))
     exported[:] = b"\x00" * len(exported)
+
+    app_chat.update_config(json.dumps(juicebox_config))
+    app_chat.setup(pin_bytes)
+    pin_bytes[:] = b"\x00" * len(pin_bytes)
 
     app_chat.set_identity(
         SetIdentityParams(
@@ -398,16 +419,16 @@ If your app owner account (or a new bot or self-hosted account) has no registere
       getAuthToken: async (realmId) => await fetchRealmToken(realmId),
     });
 
+    // First call GET /2/users/{id}/public_keys. Continue only if it returns no keys.
     const registration = chat.generateKeypairs();
-    // POST registration to POST /2/users/{id}/public_keys,
-    // then fetch GET /2/users/{id}/public_keys to get public_key_version and juicebox_config.
-    chat.updateConfig(JSON.stringify(record.juicebox_config));
+    // POST registration to POST /2/users/{id}/public_keys. `registered` is the response's data.
+    chat.updateConfig(JSON.stringify(registered.juicebox_config));
     await chat.setup(pinBytes);
     pinBytes.fill(0);
 
     chat.setIdentity({
       userId: accountUserId,
-      signingKeyVersion: String(record.public_key_version),
+      signingKeyVersion: String(registered.public_key_version),
     });
     ```
   </Tab>
