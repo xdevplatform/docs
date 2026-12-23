@@ -376,7 +376,7 @@ Choose this alternative when you directly own and operate the account itself (a 
 - **Key blob (servers and bots):** call `importKeys` with the blob produced by `exportKeys` and its registered `public_key_version`.
 - **Secure key backup (on-device clients):** construct the SDK with `juicebox_config` from your public-key record, then call `unlock` with your passcode.
 
-**Setting up an account for the first time?** Skip `importKeys` and `unlock`, and continue to [step 3](#3-create-and-register-keys-first-time-setup) to create, store, and register keys.
+**Setting up an account for the first time?** Skip `importKeys` and `unlock`, and continue to [step 3](#3-create-and-register-keys-first-time-setup) to create, register, and back up keys.
 
 <Tabs>
   <Tab title="TypeScript (browser)">
@@ -437,14 +437,15 @@ See [Setup and identity](/xchat/chat-xdk/setup-and-identity) for all languages a
 ## 3. Create and register keys (first-time setup)
 
 <Warning>
-**Only run first-time setup on accounts that do not already have X Chat keys.** Calling `generate_keypairs` + `POST /2/users/{id}/public_keys` on an account that already uses X Chat in the official X app replaces its cryptographic identity and breaks X Chat on the official app. Check `GET /2/users/{id}/public_keys` first — if keys already exist, load them in [step 2](#2-initialize-the-chat-xdk-with-existing-keys) instead.
+**Only run first-time setup on accounts that do not already have X Chat keys.** `POST /2/users/{id}/public_keys` does not refuse an account that already has a key. The new key replaces the existing one as the account's active key, and the official X apps then use only the new key. Unless you back up the new private key with a passcode, using the new key's own `juicebox_config`, the account owner is locked out of X Chat in those apps. Messages encrypted under the old key become unreadable.
 </Warning>
 
-Skip this step if you loaded existing keys in [step 2](#2-initialize-the-chat-xdk-with-existing-keys). Otherwise, one-time setup for a new identity does **three things**:
+Skip this step if you loaded existing keys in [step 2](#2-initialize-the-chat-xdk-with-existing-keys). Otherwise, set up a new identity once, in this order:
 
-1. **Create the keypairs**: `generate_keypairs` produces the identity and signing keypairs.
-2. **Store the private keys**: `setup` with a passcode writes them to secure key backup (clients), or `export_keys` returns a key blob for you to store securely (servers and bots).
-3. **Register the public keys**: POST the registration payload to the add-public-key endpoint so others can encrypt to you and verify your signatures.
+1. **Check for an existing key**: call `GET /2/users/{id}/public_keys`. If the response has a key, stop and load that key in [step 2](#2-initialize-the-chat-xdk-with-existing-keys). If the request fails, check again later. An error does not mean that the account has no key.
+2. **Create the keypairs**: `generate_keypairs` produces the identity and signing keypairs.
+3. **Register the public keys**: POST the registration payload to the add-public-key endpoint so others can encrypt to you and verify your signatures. The response returns the new key's `public_key_version` and `juicebox_config`.
+4. **Back up the private keys**: pass the `juicebox_config` from that response to `update_config`, then call `setup` with a passcode. Don't use a `juicebox_config` that you read before you registered. On a server, also store the blob that `export_keys` returns. The blob alone does not let the account owner open X Chat in the official X apps.
 
 Finish by calling `set_identity` with the registration's key version, so this session signs as the new identity.
 
@@ -457,6 +458,9 @@ Ready-to-run one-time registration scripts for every binding live under [`chat-x
     ```python
     import json
     from xdk.chat.models import AddUserPublicKeyRequest
+
+    if client.users.get_public_key(id="YOUR_USER_ID").data:
+        raise RuntimeError("The account already has X Chat keys. Load them instead.")
 
     registration = chat.generate_keypairs()
     pk = registration.public_key
@@ -481,6 +485,11 @@ Ready-to-run one-time registration scripts for every binding live under [`chat-x
   </Tab>
   <Tab title="TypeScript">
     ```typescript
+    const existing = await client.users.getPublicKey('YOUR_USER_ID');
+    if (existing.data?.length) {
+      throw new Error('The account already has X Chat keys. Load them instead.');
+    }
+
     const registration = chat.generateKeypairs();
     const pk = registration.publicKey;
     const regResp = await client.chat.addUserPublicKey('YOUR_USER_ID', {
@@ -501,6 +510,16 @@ Ready-to-run one-time registration scripts for every binding live under [`chat-x
   </Tab>
   <Tab title="Rust">
     ```rust
+    let existing: serde_json::Value = http
+        .get(format!("https://api.x.com/2/users/{user_id}/public_keys"))
+        .header("Authorization", &auth)
+        .send()?
+        .error_for_status()?
+        .json()?;
+    if existing["data"].as_array().is_some_and(|keys| !keys.is_empty()) {
+        anyhow::bail!("The account already has X Chat keys. Load them instead.");
+    }
+
     let registration = chat.generate_keypairs()?;
     let body = serde_json::to_value(&registration)?;
     let resp = http
@@ -517,19 +536,40 @@ Ready-to-run one-time registration scripts for every binding live under [`chat-x
         .expect("public_key_version")
         .to_string();
     let _blob = chat.export_keys()?; // store securely
+    // ChatCore has no passcode backup. If the account owner uses the X apps, build chat-xdk-core
+    // with the `juicebox` feature and use `Chat`, which has `update_config` and `setup`.
     chat.set_identity(&SetIdentityParams::new(&user_id, &key_version))?;
     ```
   </Tab>
   <Tab title="Go">
     ```go
+    keysURL := "https://api.x.com/2/users/" + userID + "/public_keys"
+    checkReq, _ := http.NewRequest(http.MethodGet, keysURL, nil)
+    checkReq.Header.Set("Authorization", "Bearer "+accessToken)
+    checkResp, err := httpClient.Do(checkReq)
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer checkResp.Body.Close()
+    var existing struct {
+        Data []json.RawMessage `json:"data"`
+    }
+    if checkResp.StatusCode != http.StatusOK {
+        log.Fatalf("check keys: %s", checkResp.Status)
+    }
+    if err := json.NewDecoder(checkResp.Body).Decode(&existing); err != nil {
+        log.Fatal(err)
+    }
+    if len(existing.Data) > 0 {
+        log.Fatal("The account already has X Chat keys. Load them instead.")
+    }
+
     registration, err := chat.GenerateKeypairs()
     if err != nil {
         log.Fatal(err)
     }
     regJSON, _ := json.Marshal(registration)
-    req, _ := http.NewRequest(http.MethodPost,
-        "https://api.x.com/2/users/"+userID+"/public_keys",
-        bytes.NewReader(regJSON))
+    req, _ := http.NewRequest(http.MethodPost, keysURL, bytes.NewReader(regJSON))
     req.Header.Set("Authorization", "Bearer "+accessToken)
     req.Header.Set("Content-Type", "application/json")
     resp, err := httpClient.Do(req)
@@ -537,14 +577,26 @@ Ready-to-run one-time registration scripts for every binding live under [`chat-x
         log.Fatal(err)
     }
     defer resp.Body.Close()
+    if resp.StatusCode >= 300 {
+        log.Fatalf("register keys: %s", resp.Status)
+    }
     var regResp struct {
         Data struct {
-            PublicKeyVersion string `json:"public_key_version"`
+            PublicKeyVersion string          `json:"public_key_version"`
+            JuiceboxConfig   json.RawMessage `json:"juicebox_config"`
         } `json:"data"`
     }
-    _ = json.NewDecoder(resp.Body).Decode(&regResp)
+    if err := json.NewDecoder(resp.Body).Decode(&regResp); err != nil {
+        log.Fatal(err)
+    }
     privateKeys, _ := chat.ExportKeys() // store securely
     _ = privateKeys
+    if err := chat.UpdateConfig(string(regResp.Data.JuiceboxConfig)); err != nil {
+        log.Fatal(err)
+    }
+    if _, err := chat.Setup([]byte("YOUR_PASSCODE")); err != nil {
+        log.Fatal(err)
+    }
     if err := chat.SetIdentity(chatxdk.SetIdentityParams{
         UserID:            userID,
         SigningKeyVersion: regResp.Data.PublicKeyVersion,
@@ -555,25 +607,43 @@ Ready-to-run one-time registration scripts for every binding live under [`chat-x
   </Tab>
   <Tab title="C#">
     ```csharp
+    var keysUrl = $"https://api.x.com/2/users/{Uri.EscapeDataString(userId)}/public_keys";
+    using var existing = System.Text.Json.JsonDocument.Parse(await http.GetStringAsync(keysUrl));
+    if (existing.RootElement.TryGetProperty("data", out var keys) && keys.GetArrayLength() > 0)
+        throw new InvalidOperationException("The account already has X Chat keys. Load them instead.");
+
     var registration = chat.GenerateKeypairs();
     var regJson = System.Text.Json.JsonSerializer.Serialize(registration);
     using var content = new StringContent(regJson, Encoding.UTF8, "application/json");
-    using var regResp = await http.PostAsync(
-        $"https://api.x.com/2/users/{Uri.EscapeDataString(userId)}/public_keys", content);
+    using var regResp = await http.PostAsync(keysUrl, content);
     regResp.EnsureSuccessStatusCode();
-    var keyVersion = System.Text.Json.JsonDocument.Parse(await regResp.Content.ReadAsStringAsync())
-        .RootElement.GetProperty("data").GetProperty("public_key_version").GetString()!;
+    var regData = System.Text.Json.JsonDocument.Parse(await regResp.Content.ReadAsStringAsync())
+        .RootElement.GetProperty("data");
+    var keyVersion = regData.GetProperty("public_key_version").GetString()!;
     var blob = chat.ExportKeys(); // store securely
+    chat.UpdateConfig(regData.GetProperty("juicebox_config").GetRawText());
+    await chat.SetupAsync(Encoding.UTF8.GetBytes("YOUR_PASSCODE"));
     chat.SetIdentity(new SetIdentityParams(userId, keyVersion));
     ```
   </Tab>
   <Tab title="Java">
     ```java
-    var registration = chat.generateKeypairs();
     ObjectMapper mapper = new ObjectMapper();
+    URI keysUri = URI.create("https://api.x.com/2/users/" + userId + "/public_keys");
+    HttpResponse<String> existing = http.send(
+        HttpRequest.newBuilder(keysUri).header("Authorization", "Bearer " + accessToken).build(),
+        HttpResponse.BodyHandlers.ofString());
+    if (existing.statusCode() != 200) {
+        throw new RuntimeException("check keys: " + existing.body());
+    }
+    if (!mapper.readTree(existing.body()).path("data").isEmpty()) {
+        throw new IllegalStateException("The account already has X Chat keys. Load them instead.");
+    }
+
+    var registration = chat.generateKeypairs();
     String regJson = mapper.writeValueAsString(registration);
     HttpRequest req = HttpRequest.newBuilder()
-        .uri(URI.create("https://api.x.com/2/users/" + userId + "/public_keys"))
+        .uri(keysUri)
         .header("Authorization", "Bearer " + accessToken)
         .header("Content-Type", "application/json")
         .POST(HttpRequest.BodyPublishers.ofString(regJson))
@@ -582,17 +652,29 @@ Ready-to-run one-time registration scripts for every binding live under [`chat-x
     if (regResp.statusCode() >= 300) {
         throw new RuntimeException("register keys: " + regResp.body());
     }
-    String keyVersion = mapper.readTree(regResp.body()).path("data").path("public_key_version").asText();
+    JsonNode regData = mapper.readTree(regResp.body()).path("data");
+    String keyVersion = regData.path("public_key_version").asText();
     byte[] blob = chat.exportKeys(); // store securely
-    chat.setIdentity(new SetIdentityParams(myUserId, keyVersion));
+    chat.updateConfig(regData.path("juicebox_config").toString());
+    chat.setup("YOUR_PASSCODE".getBytes(StandardCharsets.UTF_8));
+    chat.setIdentity(new SetIdentityParams(userId, keyVersion));
     ```
   </Tab>
   <Tab title="Ruby">
     ```ruby
+    require "json"
+
+    existing = client.users.get_public_key(id: user_id)
+    if existing["data"]&.any?
+      raise "The account already has X Chat keys. Load them instead."
+    end
+
     registration = chat.generate_keypairs
-    reg_resp = client.chat.add_user_public_key(user_id, body: registration.to_h)
+    reg_resp = client.chat.add_user_public_key(id: user_id, body: registration.to_h)
     key_version = reg_resp.dig("data", "public_key_version").to_s
     blob = chat.export_keys # store securely
+    chat.update_config(JSON.generate(reg_resp.dig("data", "juicebox_config")))
+    chat.setup("YOUR_PASSCODE")
     chat.set_identity(
       ChatXdk::SetIdentityParams.new(user_id: user_id, signing_key_version: key_version)
     )
@@ -600,11 +682,18 @@ Ready-to-run one-time registration scripts for every binding live under [`chat-x
   </Tab>
   <Tab title="PHP">
     ```php
+    $existing = $http->get("https://api.x.com/2/users/{$userId}/public_keys");
+    if (!empty($existing['data'])) {
+        throw new RuntimeException('The account already has X Chat keys. Load them instead.');
+    }
+
     $registration = $chat->generateKeypairs();
     // POST json_encode($registration) to POST /2/users/{$userId}/public_keys
     $regResp = $http->post("https://api.x.com/2/users/{$userId}/public_keys", $registration->toArray());
     $keyVersion = (string) $regResp['data']['public_key_version'];
     $blob = $chat->exportKeys(); // store securely
+    $chat->updateConfig(json_encode($regResp['data']['juicebox_config']));
+    $chat->setup('YOUR_PASSCODE');
     $chat->setIdentity(new SetIdentityParams($userId, $keyVersion));
     ```
   </Tab>
