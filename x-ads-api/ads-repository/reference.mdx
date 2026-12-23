@@ -1,0 +1,527 @@
+---
+title: Ads Repository API Reference
+sidebarTitle: API Reference
+description: Endpoints and record fields of the Ads Repository API. Search, get one record, suggest advertisers.
+keywords: ["ads repository api", "ads repository search", "ad transparency api", "paid partnership", "statement of reasons", "reach band"]
+---
+
+## API Reference
+
+<Note>
+  For who can use the API, rate limits, errors, and a quickstart, see the{" "}
+  <a href="/x-ads-api/ads-repository">Ads Repository Overview</a>.
+</Note>
+
+All endpoints use `GET`, return JSON, and authenticate with an [OAuth 2.0 App-Only](/fundamentals/authentication/oauth-2-0/application-only) Bearer token:
+
+```
+Authorization: Bearer $BEARER_TOKEN
+```
+
+IDs are returned as strings. Dates use the `YYYY-MM-DD` format, in UTC.
+
+Each endpoint accepts only the parameters listed for it. Any other query parameter returns `400` with `{"error": "unknown parameter: <name>"}`. See [Errors](/x-ads-api/ads-repository#errors).
+
+### Search
+
+#### GET ads_repository/search
+
+Search ads and paid partnership posts. Each page has 12 records, and there is no `limit` parameter. Every parameter is optional. With none, the endpoint returns all records, newest first.
+
+**Resource URL**
+
+`https://ads-api.x.com/12/ads_repository/search`
+
+**Parameters**
+
+<ParamField query="q" type="string" optional>
+  Search text, up to 200 characters. Longer text is cut to 200. How it matches depends on the text:
+
+  * **Advertiser or creator names** match any part of the name.
+  * **Post text** matches whole words, with an optional plural "s": `car` matches "cars" but not "card".
+  * **`@handle`** matches only records from that exact account.
+  * **A numeric ID** matches the record with that ad ID or post ID.
+
+  Text and `@handle` searches never match [removed ads](#removed-ads).
+</ParamField>
+
+<ParamField query="types" type="string" optional default="ad,partnership">
+  Comma-separated record types to include: `ad`, `partnership`.
+</ParamField>
+
+<ParamField query="countries" type="string" optional>
+  Comma-separated [ISO 3166-1 alpha-2](https://en.wikipedia.org/wiki/ISO_3166-1_alpha-2) country codes where the record was shown, up to 30 (for example, `FR,DE,IT`). A record matches if it was shown in any of them.
+</ParamField>
+
+<ParamField query="from" type="string" optional>
+  Start of the delivery date range, `YYYY-MM-DD`. A record matches if it was shown on or after this date.
+</ParamField>
+
+<ParamField query="to" type="string" optional>
+  End of the delivery date range, `YYYY-MM-DD`. A record matches if it was first shown on or before this date. With `from`, a record matches if its delivery overlaps the range.
+</ParamField>
+
+<ParamField query="status" type="string" optional>
+  `active` or `inactive`. Removed ads always count as `inactive`.
+</ParamField>
+
+<ParamField query="targeting" type="string" optional>
+  Comma-separated targeting parameters the ad must use: `age`, `gender`, `location`. Paid partnerships have no targeting, so this parameter returns only ads.
+</ParamField>
+
+<ParamField query="age" type="string" optional>
+  Return only ads that targeted exactly this age range. One of: `13-24`, `13-34`, `13-49`, `13-54`, `13+`, `18-24`, `18-34`, `18-49`, `18-54`, `18+`, `21-34`, `21-49`, `21-54`, `21+`, `25-49`, `25-54`, `25+`, `35-49`, `35-54`, `35+`, `50+`. Returns only ads.
+</ParamField>
+
+<ParamField query="gender" type="string" optional>
+  Return only ads that targeted this gender: `male` or `female`. Returns only ads.
+</ParamField>
+
+<ParamField query="reachMin" type="integer" optional>
+  Minimum reach. The filter applies to the record's underlying reach, so a record's [reach band](#reach-bands) can extend below this value.
+</ParamField>
+
+<ParamField query="reachMax" type="integer" optional>
+  Maximum reach. The filter applies to the record's underlying reach, so a record's reach band can extend above this value.
+</ParamField>
+
+<ParamField query="sort" type="string" optional default="newest">
+  Sort order:
+
+  | Value | Order |
+  | :--- | :--- |
+  | `newest` | Last shown date, most recent first |
+  | `oldest` | First shown date, earliest first |
+  | `impressions` | Impressions, highest first |
+  | `reach` | Reach, highest first |
+</ParamField>
+
+<ParamField query="page" type="integer" optional default="1">
+  Page number, starting at 1. A search returns at most 200 pages, and a page past the last returns the last page. To read more than 2,400 records, split the search with `countries`, `from`, and `to`.
+</ParamField>
+
+**Response fields**
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `ads` | array | Up to 12 [records](#record-object) |
+| `total` | integer | Number of records that match the search, across all pages |
+| `page` | integer | The page returned |
+| `pageCount` | integer | Number of pages you can request, at most 200 |
+
+**Example Request**
+
+```bash
+curl "https://ads-api.x.com/12/ads_repository/search?q=running%20shoes&countries=FR,DE&from=2026-10-01&to=2026-10-31&sort=reach" \
+  -H "Authorization: Bearer $BEARER_TOKEN"
+```
+
+**Example Response**
+
+```json title="Example response" expandable lines wrap icon="/icons/xds/icon-brackets.svg"
+{
+  "ads": [
+    {
+      "adId": "1869412345678901234",
+      "recordType": "AD",
+      "accountId": "",
+      "advertiserName": "Example Running Co.",
+      "advertiserScreenName": "examplerunning",
+      "advertiserAvatarUrl": "https://pbs.twimg.com/profile_images/1234567890123456789/abcdEFGH_bigger.jpg",
+      "advertiserVerified": "business",
+      "payerName": "Example Running Europe GmbH",
+      "brandName": "Example Running Co.",
+      "category": null,
+      "format": "IMAGE",
+      "status": "INACTIVE",
+      "scheduledStart": "2026-10-03",
+      "scheduledEnd": "2026-10-24",
+      "firstImpressionDate": "2026-10-03",
+      "lastImpressionDate": "2026-10-24",
+      "impressions": 1843920,
+      "reach": { "lower": 620000, "upper": 630000 },
+      "delivery": [
+        { "country": "DE", "impressions": 1102455, "reach": { "lower": 370000, "upper": 380000 } },
+        { "country": "FR", "impressions": 741465, "reach": { "lower": 250000, "upper": 260000 } }
+      ],
+      "isTargeted": true,
+      "targeting": [
+        { "type": "Age", "display": "18–34", "excluded": false },
+        { "type": "Location", "display": "France", "excluded": false },
+        { "type": "Location", "display": "Germany", "excluded": false },
+        { "type": "Interests", "display": "Running", "excluded": false },
+        { "type": "Keywords", "display": "", "excluded": false }
+      ],
+      "enforcement": null,
+      "post": {
+        "text": "Built for your fastest autumn yet. Shop the new trail running shoes.",
+        "entities": {
+          "urls": [],
+          "user_mentions": [],
+          "hashtags": [],
+          "symbols": []
+        },
+        "media": [
+          {
+            "mediaId": "1869412300000000001",
+            "type": "photo",
+            "url": "https://pbs.twimg.com/media/GaBcDeFgHiJkLmN.jpg",
+            "posterUrl": null,
+            "width": 1200,
+            "height": 1200,
+            "altText": "A pair of trail running shoes on a forest path"
+          }
+        ],
+        "card": null,
+        "landingUrl": "https://www.example.com/trail-shoes",
+        "landingTitle": null,
+        "callToAction": null
+      },
+      "partnership": null,
+      "retainUntil": "2027-10-24"
+    },
+    {
+      "adId": "1871234567890123456",
+      "recordType": "PAID_PARTNERSHIP",
+      "accountId": "",
+      "advertiserName": null,
+      "advertiserScreenName": null,
+      "advertiserAvatarUrl": null,
+      "advertiserVerified": null,
+      "payerName": null,
+      "brandName": null,
+      "category": null,
+      "format": "VIDEO",
+      "status": "INACTIVE",
+      "scheduledStart": null,
+      "scheduledEnd": null,
+      "firstImpressionDate": "2026-10-12",
+      "lastImpressionDate": "2026-10-19",
+      "impressions": 412300,
+      "reach": { "lower": 190000, "upper": 200000 },
+      "delivery": [
+        { "country": "FR", "impressions": 298100, "reach": { "lower": 140000, "upper": 150000 } },
+        { "country": "DE", "impressions": 114200, "reach": { "lower": 54000, "upper": 55000 } }
+      ],
+      "isTargeted": false,
+      "targeting": [],
+      "enforcement": null,
+      "post": {
+        "text": "Testing my new running shoes on a 20 km trail run",
+        "entities": {
+          "urls": [],
+          "user_mentions": [],
+          "hashtags": [],
+          "symbols": []
+        },
+        "media": [
+          {
+            "mediaId": "1871234500000000002",
+            "type": "video",
+            "url": "https://video.twimg.com/ext_tw_video/1871234500000000002/pu/vid/1280x720/example.mp4",
+            "posterUrl": "https://pbs.twimg.com/ext_tw_video_thumb/1871234500000000002/pu/img/example.jpg",
+            "width": 1280,
+            "height": 720,
+            "altText": null
+          }
+        ],
+        "card": null,
+        "landingUrl": null,
+        "landingTitle": null,
+        "callToAction": null
+      },
+      "partnership": {
+        "creatorName": "Alex Trail",
+        "creatorScreenName": "alextrailruns",
+        "creatorAvatarUrl": "https://pbs.twimg.com/profile_images/1234567890123456790/wxyzABCD_bigger.jpg",
+        "creatorVerified": "blue",
+        "publishedAt": "2026-10-12",
+        "likes": 5210,
+        "reposts": 340,
+        "replies": 128,
+        "views": 412300
+      },
+      "retainUntil": "2027-10-19"
+    }
+  ],
+  "total": 37,
+  "page": 1,
+  "pageCount": 4
+}
+```
+
+---
+
+### Get a record
+
+#### GET ads_repository/ads/:id
+
+Get one record by ad ID or paid partnership post ID. A post that ran as an ad and was also labelled as a paid partnership returns the `AD` record.
+
+**Resource URL**
+
+`https://ads-api.x.com/12/ads_repository/ads/:id`
+
+**Parameters**
+
+<ParamField path="id" type="string" required>
+  The ad ID (`adId` of an `AD` record) or the post ID of a paid partnership post.
+</ParamField>
+
+**Response**
+
+A single [record](#record-object). If no record has that ID, the API returns HTTP `404`:
+
+```json
+{ "error": "not found" }
+```
+
+**Example Request**
+
+```bash
+curl "https://ads-api.x.com/12/ads_repository/ads/1865500000000000042" \
+  -H "Authorization: Bearer $BEARER_TOKEN"
+```
+
+**Example Response**
+
+This example is a [removed ad](#removed-ads):
+
+```json title="Example response" expandable lines wrap icon="/icons/xds/icon-brackets.svg"
+{
+  "adId": "1865500000000000042",
+  "recordType": "AD",
+  "accountId": "",
+  "advertiserName": null,
+  "advertiserScreenName": null,
+  "advertiserAvatarUrl": null,
+  "advertiserVerified": null,
+  "payerName": null,
+  "brandName": null,
+  "category": null,
+  "format": null,
+  "status": "INACTIVE",
+  "scheduledStart": "2026-09-14",
+  "scheduledEnd": null,
+  "firstImpressionDate": "2026-09-14",
+  "lastImpressionDate": "2026-09-16",
+  "impressions": 48210,
+  "reach": { "lower": 31000, "upper": 32000 },
+  "delivery": [
+    { "country": "IT", "impressions": 30544, "reach": { "lower": 19000, "upper": 20000 } },
+    { "country": "ES", "impressions": 17666, "reach": { "lower": 12000, "upper": 13000 } }
+  ],
+  "isTargeted": false,
+  "targeting": [],
+  "enforcement": {
+    "kind": "STATEMENT_OF_REASONS",
+    "decidedAt": "2026-09-16",
+    "statement": "Rejected under X's ads policies (misleading and deceptive)."
+  },
+  "post": null,
+  "partnership": null,
+  "retainUntil": "2027-09-16"
+}
+```
+
+---
+
+### Suggest advertisers
+
+#### GET ads_repository/advertisers
+
+Suggest up to 8 advertisers whose name or @handle contains the search text. An exact handle match comes first, then handles that start with the text, then advertisers with the most impressions. Only advertisers with at least one ad that was not removed are suggested.
+
+Use a suggestion's `screenName` as `q=@screenName` in [Search](#search) to list that advertiser's ads.
+
+**Resource URL**
+
+`https://ads-api.x.com/12/ads_repository/advertisers`
+
+**Parameters**
+
+<ParamField query="q" type="string" optional>
+  Part of an advertiser's name or @handle, up to 200 characters. A leading `@` is ignored. When `q` is empty, the response has an empty list.
+</ParamField>
+
+**Response fields**
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `advertisers` | array | Up to 8 advertisers |
+| `advertisers[].userId` | string | The advertiser's X user ID |
+| `advertisers[].screenName` | string | The advertiser's @handle, without the `@` |
+| `advertisers[].name` | string | The advertiser's display name |
+| `advertisers[].avatarUrl` | string | URL of the advertiser's profile image |
+| `advertisers[].verified` | string \| null | Verification type: `blue`, `business`, `government`, or `null` |
+| `advertisers[].adCount` | integer | Number of the advertiser's ads in the repository that were not removed |
+
+**Example Request**
+
+```bash
+curl "https://ads-api.x.com/12/ads_repository/advertisers?q=examplerun" \
+  -H "Authorization: Bearer $BEARER_TOKEN"
+```
+
+**Example Response**
+
+```json title="Example response" expandable lines wrap icon="/icons/xds/icon-brackets.svg"
+{
+  "advertisers": [
+    {
+      "userId": "1456789012345678901",
+      "screenName": "examplerunning",
+      "name": "Example Running Co.",
+      "avatarUrl": "https://pbs.twimg.com/profile_images/1234567890123456789/abcdEFGH_bigger.jpg",
+      "verified": "business",
+      "adCount": 214
+    },
+    {
+      "userId": "1501234567890123456",
+      "screenName": "examplerunningfr",
+      "name": "Example Running France",
+      "avatarUrl": "https://pbs.twimg.com/profile_images/1234567890123456791/ijklMNOP_bigger.jpg",
+      "verified": null,
+      "adCount": 38
+    }
+  ]
+}
+```
+
+---
+
+## Record object
+
+Search and Get a record return the same record object for both record types. Fields that do not apply to a record are `null` or empty.
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `adId` | string | The ad ID for an `AD` record, or the post ID for a `PAID_PARTNERSHIP` record |
+| `recordType` | string | `AD` or `PAID_PARTNERSHIP`. See [Record types](/x-ads-api/ads-repository#record-types). |
+| `accountId` | string | Always an empty string |
+| `advertiserName` | string \| null | The advertiser's display name. `null` for partnerships and removed ads. |
+| `advertiserScreenName` | string \| null | The advertiser's @handle, without the `@`. `null` for partnerships and removed ads. |
+| `advertiserAvatarUrl` | string \| null | URL of the advertiser's profile image |
+| `advertiserVerified` | string \| null | Verification type: `blue`, `business`, `government`, or `null` |
+| `payerName` | string \| null | The person or organization that paid for the ad, as declared by the advertiser. `null` when none was declared, and for partnerships and removed ads. |
+| `brandName` | string \| null | The name of the ads account that ran the ad |
+| `category` | string \| null | Reserved. Currently always `null`. |
+| `format` | string \| null | `TEXT`, `IMAGE`, `VIDEO`, or `CAROUSEL`. `null` when the post is not available. |
+| `status` | string | For ads: `ACTIVE`, `INACTIVE`, or `AD_DELETED`. For partnerships: `ACTIVE` or `INACTIVE`. A removed ad keeps its delivery status but never counts as active in search. |
+| `scheduledStart` | string \| null | Scheduled start date of the ad. `null` for partnerships. |
+| `scheduledEnd` | string \| null | Scheduled end date of the ad, or `null` if it had none |
+| `firstImpressionDate` | string \| null | First date the record was shown |
+| `lastImpressionDate` | string \| null | Last date the record was shown |
+| `impressions` | integer \| null | Total impressions across all countries |
+| `reach` | object \| null | Total unique people reached across all countries, as a [reach band](#reach-bands) |
+| `delivery` | array | Per-country delivery, highest impressions first. See [delivery](#delivery). |
+| `isTargeted` | boolean | `true` if the ad used any targeting, including parameters `targeting` does not list. Always `false` for partnerships and removed ads. |
+| `targeting` | array | The targeting parameters the ad used. See [targeting](#targeting). Empty for partnerships and removed ads. |
+| `enforcement` | object \| null | Set when X removed the ad. See [enforcement](#enforcement). |
+| `post` | object \| null | The ad or partnership post. See [post](#post). `null` in two cases: X removed the ad for violating its policies, or the advertiser deleted the post before the repository saved a copy. |
+| `partnership` | object \| null | Creator and engagement for a paid partnership. See [partnership](#partnership). `null` for ads. |
+| `retainUntil` | string | Date the record leaves the repository, one year after it was last shown |
+
+### Reach bands
+
+Reach is returned as a band, not an exact count:
+
+```json
+{ "lower": 620000, "upper": 630000 }
+```
+
+* The band rounds reach down to two significant figures. `upper` is `lower` plus one unit of the second significant figure. For example, a reach of 627,431 returns `{"lower": 620000, "upper": 630000}`.
+* Reach under 1,000 returns `{"lower": 0, "upper": 1000}`.
+* `reach` is `null` when no reach data is available.
+
+The website shows reach the same way.
+
+### delivery
+
+One item per country where the record was shown.
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `country` | string | ISO 3166-1 alpha-2 country code |
+| `impressions` | integer | Impressions in that country |
+| `reach` | object \| null | Unique people reached in that country, as a [reach band](#reach-bands) |
+
+The top-level `reach` is the sum of the per-country reach.
+
+### targeting
+
+One item per disclosed targeting parameter, ordered by `type`.
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `type` | string | The targeting parameter (see below) |
+| `display` | string | The value targeted, for example `18–34` or `France`. Empty for parameters whose values are not disclosed. |
+| `excluded` | boolean | `true` if the ad excluded this value rather than targeting it |
+
+| `type` | Values disclosed |
+| :--- | :--- |
+| `Age` | Yes |
+| `Gender` | Yes |
+| `Location` | Yes, except for radius targeting around a point |
+| `Language` | Yes |
+| `Operating system` | Yes |
+| `Device` | Yes |
+| `Interests` | Yes |
+| `Keywords` | No |
+| `Custom audience` | No |
+| `Retargeting` | No |
+| `Follower-based audience` | No |
+
+### enforcement
+
+Set when X removed the ad for violating its ads policies. It holds the statement of reasons for the decision.
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `kind` | string | Always `STATEMENT_OF_REASONS` |
+| `decidedAt` | string | Date of the decision. When the decision date is not known, the last date the ad was shown. |
+| `statement` | string | The reason, for example `Rejected under X's ads policies (misleading and deceptive).` |
+
+#### Removed ads
+
+A removed ad keeps its `adId`, `status`, dates, `impressions`, `reach`, `delivery`, and `retainUntil`. These fields are omitted (`null`, `false`, or empty): `advertiserName`, `advertiserScreenName`, `advertiserAvatarUrl`, `advertiserVerified`, `payerName`, `brandName`, `format`, `isTargeted`, `targeting`, and `post`.
+
+Searching by text, `@handle`, `targeting`, `age`, or `gender` never matches a removed ad. Searching by numeric ID, date, country, or reach still does.
+
+### post
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `text` | string | The post text |
+| `entities` | object \| null | Links, mentions, hashtags, and cashtags in the text, in the `urls`, `user_mentions`, `hashtags`, and `symbols` arrays. Each item has `indices` into `text`. |
+| `media` | array | Attached photos, videos, and GIFs. See [media](#media). |
+| `card` | object \| null | The post's card, as `{"name": string, "bindingValues": object}` |
+| `landingUrl` | string \| null | The website the ad or post links to |
+| `landingTitle` | string \| null | Reserved. Currently always `null`. |
+| `callToAction` | string \| null | Reserved. Currently always `null`. |
+
+#### media
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `mediaId` | string \| null | Media ID |
+| `type` | string | `photo`, `video`, or `animated_gif` |
+| `url` | string | Image URL for a photo, MP4 URL for a video or GIF |
+| `posterUrl` | string \| null | Thumbnail image for a video or GIF |
+| `width` | integer \| null | Width in pixels |
+| `height` | integer \| null | Height in pixels |
+| `altText` | string \| null | Alt text |
+
+### partnership
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `creatorName` | string | The creator's display name |
+| `creatorScreenName` | string | The creator's @handle, without the `@` |
+| `creatorAvatarUrl` | string \| null | URL of the creator's profile image |
+| `creatorVerified` | string \| null | Verification type: `blue`, `business`, `government`, or `null` |
+| `publishedAt` | string | Date the post was published |
+| `likes` | integer \| null | Likes on the post |
+| `reposts` | integer \| null | Reposts of the post |
+| `replies` | integer \| null | Replies to the post |
+| `views` | integer \| null | Views of the post. Same as `impressions`. |
