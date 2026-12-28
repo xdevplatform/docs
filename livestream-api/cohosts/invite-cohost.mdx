@@ -1,0 +1,69 @@
+---
+title: Invite a Broadcast Co-host
+sidebarTitle: Invite a Broadcast Co-host
+description: "POST /2/broadcasts/:id/cohosts invites a user to co-host one of the authenticated user's broadcasts, before it starts or while it is live."
+keywords: ["invite broadcast co-host", "POST /2/broadcasts/:id/cohosts", "co-hosts", "cohosts", "co-host invite", "broadcast.write"]
+openapi: "post /2/broadcasts/{id}/cohosts"
+---
+
+Invites a user to co-host one of the authenticated user's broadcasts. `:id` is the alphanumeric broadcast ID. A user can be invited before the broadcast starts or while it is live. See [Broadcast Co-hosts](/livestream-api/cohosts/overview) for how co-hosting works.
+
+X notifies the invited user, who accepts the invite on X. They can't go on air until they accept. To see when they do, poll [List Broadcast Co-hosts](/livestream-api/cohosts/list-cohosts) until their `state` is `accepted`, then [put them on air](/livestream-api/cohosts/update-cohost).
+
+Only a user who follows the host can be invited, and the host can't invite themselves.
+
+## Request body
+
+| Field | Type | Description |
+|:------|:-----|:------------|
+| `user_id` | string | Required. The numeric ID of the user to invite, as a string. |
+
+The body is strictly typed: any other field is rejected with `400`. Each request invites one user.
+
+```json
+{
+  "user_id": "2244994945"
+}
+```
+
+## Response
+
+On success, the response is `200`:
+
+```json
+{
+  "data": {
+    "invited": true
+  }
+}
+```
+
+Inviting a user who is already invited, or who has already accepted, changes nothing and doesn't notify them again. Inviting a user who was [removed](/livestream-api/cohosts/remove-cohost) sends a new invite.
+
+<Note>
+Each new invite notifies the invited user. Send an invite only when the host asks for one.
+</Note>
+
+## Authentication and rate limit
+
+Requires [user context authentication](/livestream-api/authentication): OAuth 2.0 with the `broadcast.read` and `broadcast.write` scopes, or OAuth 1.0a with read and write access. The route allows 25 requests per 15 minutes per user.
+
+## Errors
+
+Errors use the standard X API problem format.
+
+| Status | Problem `type` | When | What to do |
+|:-------|:---------------|:-----|:-----------|
+| `400` | `https://api.x.com/2/problems/invalid-request` | The body is invalid: `user_id` is missing or isn't a numeric user ID, or there is an unknown field. The message for each problem is in the `errors` array. | Fix the request body. |
+| `400` | `https://api.x.com/2/problems/invalid-request` | `The host can't be their own co-host.` `user_id` is the authenticated user's own ID. | Invite a different user. |
+| `400` | `https://api.x.com/2/problems/invalid-request` | `This user cannot be found.` | Check the user ID. |
+| `401` | `about:blank` | The request isn't authenticated. | Send a valid user-context access token. |
+| `403` | `https://api.x.com/2/problems/missing-scopes` | The OAuth 2.0 token lacks `broadcast.write`. | Re-authorize the user with the `broadcast.read` and `broadcast.write` scopes. |
+| `403` | `about:blank` | `Co-hosting is not enabled for this account.` | Don't retry. The host can't invite co-hosts. |
+| `403` | `about:blank` | `Only a user who follows you can be invited to co-host.` | Don't retry. The user must follow the host first. |
+| `403` | `about:blank` | `This user can't co-host.` The user's account can't appear on a broadcast. | Don't retry. |
+| `404` | `https://api.x.com/2/problems/resource-not-found` | The broadcast doesn't exist or belongs to another user. | Check the broadcast ID. |
+| `409` | `https://api.x.com/2/problems/conflict` | `This broadcast's co-hosts can't be changed.` For example, the broadcast has ended. | Don't retry. |
+| `409` | `https://api.x.com/2/problems/conflict` | `This broadcast has reached its co-host limit.` | Don't retry. |
+| `409` | `https://api.x.com/2/problems/conflict` | `The broadcast's co-hosts changed during the request. Retry.` | Retry the request. |
+| `503` | `about:blank` | Temporary failure. A `503` doesn't confirm whether the user was invited. | Retry with backoff. The request is safe to repeat. |

@@ -1,0 +1,102 @@
+---
+title: Broadcast Co-hosts
+sidebarTitle: Overview
+description: "Co-hosts are users a host invites to appear on a broadcast. Invite them, see who has accepted, and put them on or off air with the /2/broadcasts/:id/cohosts routes."
+keywords: ["co-hosts", "cohosts", "co-hosting", "broadcast guests", "invite co-host", "on air", "/2/broadcasts/:id/cohosts", "broadcast.write"]
+---
+
+A **co-host** is a user the host invites to appear on a broadcast. After a co-host accepts the invite, the host puts them on air while they are part of the broadcast and takes them off air when they aren't. These routes let your app manage a host's co-hosts for them, as the host can in Live Studio.
+
+<Note>
+The video still comes from your encoder. Putting a co-host on air doesn't add their camera or microphone to the stream: it tells X that they are appearing in the broadcast right now. Bring the co-host into the video with your own production tools, and use these routes to keep X in step with what viewers see.
+</Note>
+
+## How co-hosting works
+
+<Steps>
+  <Step title="Invite a user">
+    `POST /2/broadcasts/:id/cohosts` with the user's ID, before the broadcast starts or while it is live. X notifies the user. See [Invite a Broadcast Co-host](/livestream-api/cohosts/invite-cohost).
+  </Step>
+  <Step title="The user accepts on X">
+    The invited user accepts the invite on X. There is no route to accept for them. Poll [List Broadcast Co-hosts](/livestream-api/cohosts/list-cohosts) until their `state` changes from `invited` to `accepted`.
+  </Step>
+  <Step title="Put the co-host on air">
+    `PUT /2/broadcasts/:id/cohosts/:user_id` with `{ "on_air": true }` when they join the broadcast. While a co-host is on air, X shows them as live on the broadcast, for example on their profile. See [Put a Co-host On or Off Air](/livestream-api/cohosts/update-cohost).
+  </Step>
+  <Step title="Take the co-host off air">
+    The same route with `{ "on_air": false }` when they leave. They stay a co-host and can go back on air later.
+  </Step>
+  <Step title="(Optional) Remove the co-host">
+    `DELETE /2/broadcasts/:id/cohosts/:user_id` withdraws the invite and takes them off air. See [Remove a Broadcast Co-host](/livestream-api/cohosts/remove-cohost).
+  </Step>
+</Steps>
+
+## Rules
+
+- The broadcast must belong to the authenticated user, and must not have ended. Co-hosts can be managed before the broadcast starts and while it is live.
+- Co-hosting must be enabled for the host's account on X. Otherwise, inviting a user returns `403`.
+- Only a user who follows the host can be invited.
+- The host can't be their own co-host.
+- A co-host must accept their invite before they can go on air.
+- Before the broadcast starts, `on_air` sets whether the co-host goes on air when it starts.
+- A co-host can leave the broadcast on X at any time. They go off air and read as `invited` again.
+
+## Co-host object
+
+| Field | Description |
+|:------|:------------|
+| `user_id` | The co-host's numeric X user ID, as a string. |
+| `state` | `invited` until the user accepts the invite, then `accepted`. Only an accepted co-host can go on air. |
+| `on_air` | Whether the co-host is on air. Before the broadcast starts, whether they go on air when it starts. |
+
+```json
+{
+  "user_id": "2244994945",
+  "state": "accepted",
+  "on_air": true
+}
+```
+
+The list doesn't say whether an invited user has declined: a user who declines reads as `invited` and can still accept. A removed co-host isn't listed.
+
+The co-host object holds the user's ID only. To show names and avatars, look the users up with [`GET /2/users`](/x-api/users/get-users-by-ids).
+
+## Endpoints
+
+| Endpoint | Method & Path |
+|:---------|:--------------|
+| [List Broadcast Co-hosts](/livestream-api/cohosts/list-cohosts) | `GET /2/broadcasts/:id/cohosts` |
+| [Invite a Broadcast Co-host](/livestream-api/cohosts/invite-cohost) | `POST /2/broadcasts/:id/cohosts` |
+| [Put a Co-host On or Off Air](/livestream-api/cohosts/update-cohost) | `PUT /2/broadcasts/:id/cohosts/:user_id` |
+| [Remove a Broadcast Co-host](/livestream-api/cohosts/remove-cohost) | `DELETE /2/broadcasts/:id/cohosts/:user_id` |
+
+`:id` is the alphanumeric broadcast ID and `:user_id` is the co-host's numeric user ID.
+
+All routes require [user context authentication](/livestream-api/authentication). With OAuth 2.0, the list route requires the `broadcast.read` scope and the other routes require both `broadcast.read` and `broadcast.write`. With OAuth 1.0a, the list route accepts any access level and the other routes require read and write access. The routes take the host from the access token, wrap responses in `data`, and return errors in the standard X API problem format.
+
+## Rate limits
+
+Limits are per user, per 15 minutes.
+
+| Route | Requests per 15 minutes |
+|:------|:------------------------|
+| `GET /2/broadcasts/:id/cohosts` | 450 |
+| `POST /2/broadcasts/:id/cohosts` | 25 |
+| `PUT /2/broadcasts/:id/cohosts/:user_id` | 300 |
+| `DELETE /2/broadcasts/:id/cohosts/:user_id` | 100 |
+
+Each new invite notifies the invited user, so send an invite only when the host asks for one.
+
+## Errors
+
+Errors use the standard X API problem format. The `detail` is a fixed message; see each route's page for its errors.
+
+| Status | Meaning |
+|:-------|:--------|
+| `400 Bad Request` | The request is invalid: a body field is missing or has the wrong type, or the user ID is the host's own. |
+| `401 Unauthorized` | Missing, expired, or invalid user access token. |
+| `403 Forbidden` | The token lacks a required scope, co-hosting isn't enabled for the host's account, or the user can't be invited. |
+| `404 Not Found` | The broadcast doesn't exist or belongs to another user. |
+| `409 Conflict` | The change can't be applied now: the broadcast has ended, or the user hasn't accepted their invite. |
+| `429 Too Many Requests` | Rate limit exceeded. |
+| `503 Service Unavailable` | Temporary failure; retry with backoff. Every co-host request is safe to repeat. |
