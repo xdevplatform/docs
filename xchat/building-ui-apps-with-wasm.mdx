@@ -30,7 +30,7 @@ Sharing a PIN or private key with a third party is like sharing a password for e
 
 ## Recommended architecture
 
-Split **crypto** (browser) from **API transport** (your backend or direct X API with a user token):
+Split **crypto** (browser) from **API transport** (your backend):
 
 ```mermaid
 flowchart TB
@@ -42,7 +42,7 @@ flowchart TB
         WASM --> Keys
     end
 
-    subgraph Your backend optional
+    subgraph Your backend
         API[API routes<br/>OAuth user token]
     end
 
@@ -50,17 +50,20 @@ flowchart TB
 
     UI -->|encrypted payloads| API
     API --> X
-    UI -->|or user access token| X
 ```
 
 | Layer | Responsibility |
 |:------|:---------------|
 | **Browser UI** | Render conversations; collect PIN **only in the client**; call Chat XDK WASM for encrypt/decrypt/sign |
 | **Chat XDK WASM** | Key generation, secure key backup (`setup` / `unlock`), message crypto |
-| **Your backend (optional)** | Hold the OAuth access token, proxy X Chat REST, mint Juicebox realm auth tokens—**never** receive PIN or private keys |
+| **Your backend** | Hold the OAuth access token, proxy X Chat REST requests to `api.x.com`, mint Juicebox realm auth tokens—**never** receive PIN or private keys |
 | **X API** | Public keys, wrapped conversation keys, encrypted events and media |
 
-A common pattern (used by internal demos such as browser chat clients) is: **WASM + React (or similar) in the frontend**, **TypeScript [XDK](/xdks/typescript/overview) in Next.js (or other) API routes** so the browser never talks to `api.x.com` with a long-lived secret if you prefer not to. Crypto still runs only in the browser.
+<Note>
+**Browser apps need a backend for X API transport.** CORS on `api.x.com` only allows X-owned origins, so browser JavaScript on your site cannot call `api.x.com` directly. Send X API requests through your backend.
+</Note>
+
+A common pattern (used by internal demos such as browser chat clients) is: **WASM + React (or similar) in the frontend**, **TypeScript [XDK](/xdks/typescript/overview) in Next.js (or other) API routes** so the browser calls your API routes instead of `api.x.com` and the OAuth access token stays on your server. Crypto still runs only in the browser.
 
 ---
 
@@ -111,7 +114,7 @@ chat.setSigningKeys(signingKeys);
 // 4) Use for the whole SPA session—no more PIN prompts
 const result = chat.decryptEvents({ events: rawEvents });
 const payload = chat.encryptMessage({ conversationId, text: 'Hello' });
-// POST payload.requestBody to /2/chat/conversations/${payload.restConversationId}/messages (directly or via your backend)
+// POST payload.requestBody to /2/chat/conversations/${payload.restConversationId}/messages (via your backend)
 
 // 5) On logout or "lock chat"
 chat.lock(); // clears key material from the WASM instance
